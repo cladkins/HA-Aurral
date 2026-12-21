@@ -187,7 +187,7 @@ The card opens on **Now playing**:
 
 **Function buttons** along the bottom switch what the card shows:
 
-- **Search.** Songs and albums in the library get Play and Add to queue. Other songs and albums get Add to library, which asks Aurral to download them. An album needs MusicBrainz IDs in the search result to be added, so a few albums show no button.
+- **Search.** Finds songs, albums, and playlists. Playlists match by name or by owner and get Play and Shuffle. Songs and albums in the library get Play and Add to queue. Other songs and albums get Add to library, which asks Aurral to download them. An album needs MusicBrainz IDs in the search result to be added, so a few albums show no button.
 - **Library.** Albums by cover. Tap a cover to play the album.
 - **Playlists.** Play or shuffle a playlist.
 - **Queue.** What plays next. Tap a song's play button to jump to it, or the cross to remove it. With no device chosen, it shows Aurral's saved queue, read-only. Long queues show 100 songs around the current one.

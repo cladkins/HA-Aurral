@@ -150,6 +150,7 @@ interface AlbumResult {
 interface SearchResponse {
   tracks: TrackResult[];
   albums: AlbumResult[];
+  playlists?: PlaylistRow[];
 }
 
 type RowStatus = "busy" | "done" | "error";
@@ -495,7 +496,9 @@ export class AurralCard extends LitElement {
       if (seq !== this._searchSeq) return;
       this._results = result.response;
       this._status = {};
-      [...result.response.tracks, ...result.response.albums].forEach((item) => void this._loadImage(item.image_path));
+      [...result.response.tracks, ...result.response.albums, ...(result.response.playlists ?? [])].forEach(
+        (item) => void this._loadImage(item.image_path),
+      );
     } catch (err) {
       if (seq === this._searchSeq) this._error = this._message(err);
     } finally {
@@ -648,6 +651,30 @@ export class AurralCard extends LitElement {
     }
   }
 
+  private _playlistRow(row: PlaylistRow, prefix: string, canPlay: boolean): TemplateResult {
+    const key = `${prefix}${row.playlist_id}`;
+    const songs = row.track_count === null ? "" : `${row.track_count} ${row.track_count === 1 ? "song" : "songs"}`;
+    return html`<li>
+      ${this._art(row)}
+      <div class="text">
+        <div class="primary-text">${row.name}</div>
+        <div class="secondary-text">${["Playlist", row.owner, songs].filter(Boolean).join(" · ")}</div>
+      </div>
+      ${canPlay
+        ? html`${this._button(`${key}s`, `Shuffle ${row.name}`, ICON.shuffle, () =>
+              this._act(`${key}s`, "play_playlist", { playlist_id: row.playlist_id, shuffle: true }),
+            )}
+            ${this._button(
+              key,
+              `Play ${row.name}`,
+              ICON.play,
+              () => this._act(key, "play_playlist", { playlist_id: row.playlist_id }),
+              true,
+            )}`
+        : nothing}
+    </li>`;
+  }
+
   private _renderPlaylists(): TemplateResult | typeof nothing {
     if (!this._config?.show_playlists) return nothing;
     const canPlay = this._supports(FEATURE.PLAY_MEDIA);
@@ -658,30 +685,7 @@ export class AurralCard extends LitElement {
           : rows && rows.length
             ? html`${!canPlay ? html`<div class="empty">Pick a playback device to play a playlist</div>` : nothing}
                 <ul class="results">
-                  ${rows.map((row) => {
-                    const key = `p${row.playlist_id}`;
-                    const songs =
-                      row.track_count === null ? "" : `${row.track_count} ${row.track_count === 1 ? "song" : "songs"}`;
-                    return html`<li>
-                      ${this._art(row)}
-                      <div class="text">
-                        <div class="primary-text">${row.name}</div>
-                        <div class="secondary-text">${[row.owner, songs].filter(Boolean).join(" · ")}</div>
-                      </div>
-                      ${canPlay
-                        ? html`${this._button(`${key}s`, `Shuffle ${row.name}`, ICON.shuffle, () =>
-                              this._act(`${key}s`, "play_playlist", { playlist_id: row.playlist_id, shuffle: true }),
-                            )}
-                            ${this._button(
-                              key,
-                              `Play ${row.name}`,
-                              ICON.play,
-                              () => this._act(key, "play_playlist", { playlist_id: row.playlist_id }),
-                              true,
-                            )}`
-                        : nothing}
-                    </li>`;
-                  })}
+                  ${rows.map((row) => this._playlistRow(row, "p", canPlay))}
                 </ul>`
             : html`<div class="empty">No playlists yet. Add usernames in the Aurral integration options.</div>`
         : nothing}`;
@@ -771,8 +775,10 @@ export class AurralCard extends LitElement {
     const albums = this._results.albums.filter((a) =>
       a.in_library ? canPlay : Boolean(a.album_mbid && a.artist_mbid && a.artist),
     );
-    if (!tracks.length && !albums.length) return html`<div class="empty">No results</div>`;
+    const playlists = this._results.playlists ?? [];
+    if (!tracks.length && !albums.length && !playlists.length) return html`<div class="empty">No results</div>`;
     return html`<ul class="results">
+      ${playlists.map((row) => this._playlistRow(row, "sp", canPlay))}
       ${tracks.map((track, index) => this._trackRow(track, index))}
       ${albums.map((album, index) => this._albumRow(album, index))}
     </ul>`;
@@ -925,7 +931,7 @@ export class AurralCard extends LitElement {
           type="search"
           enterkeyhint="search"
           autocomplete="off"
-          placeholder="Search songs to play or add"
+          placeholder="Search songs, albums, playlists"
           aria-label="Search Aurral"
           maxlength="200"
           .value=${this._query}

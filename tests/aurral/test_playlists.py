@@ -204,3 +204,24 @@ async def test_playlists_sensor_counts_and_names_missing_users(hass: HomeAssista
     states = [s for s in hass.states.async_all("sensor") if s.entity_id.startswith("sensor.aurral_homeassistant_playlists")]
     assert sorted(s.state for s in states if s.state != "unavailable") == ["1"]
     await hass.config_entries.async_unload(plain.entry_id)
+
+
+async def test_search_finds_playlists_by_name_and_owner(hass: HomeAssistant, aurral: FakeAurral) -> None:
+    entry = await _entry(hass, aurral)
+
+    async def find(query: str) -> list[str]:
+        result = await hass.services.async_call(DOMAIN, "search", {"query": query}, blocking=True, return_response=True)
+        assert "tracks" in result and "albums" in result, "songs and albums still come back"
+        return [row["name"] for row in result["playlists"]]
+
+    assert await find("favorites") == ["Mom's Favorites"]
+    assert await find("MOM") == ["Mom's Favorites"], "the owner's name matches too, in any case"
+    assert await find("kid jams") == ["Kid Jams"]
+    assert await find("mix") == ["HA Mix"]
+    assert await find("rock") == [], "a user who was not listed stays private in search"
+    assert await find("zzz") == []
+    result = await hass.services.async_call(DOMAIN, "search", {"query": "kid"}, blocking=True, return_response=True)
+    row = result["playlists"][0]
+    assert row["playlist_id"] == "pl-kid" and row["image_path"] == "/api/playlists/artwork/pl-kid"
+    assert ADMIN_KEY not in str(result)
+    await hass.config_entries.async_unload(entry.entry_id)

@@ -76,6 +76,21 @@ async def async_list(data: AurralData) -> list[dict[str, Any]]:
     return sorted(rows.values(), key=lambda r: (r["via_admin_key"], (r["owner"] or "").lower(), r["name"].lower()))
 
 
+def search(rows: list[dict[str, Any]], query: str, limit: int) -> list[dict[str, Any]]:
+    """Playlists whose name or owner contains every word of the query. Name matches come first."""
+    words = [word for word in str(query).lower().split() if word]
+    if not words:
+        return []
+    named, owned = [], []
+    for row in rows:
+        name, owner = row["name"].lower(), (row.get("owner") or "").lower()
+        if all(word in name for word in words):
+            named.append(row)
+        elif all(word in name or word in owner for word in words):
+            owned.append(row)
+    return (named + owned)[: max(1, limit)]
+
+
 def _track(item: dict[str, Any], admin: bool) -> QueueTrack | None:
     """A playable playlist track, or None when it has no file."""
     if item.get("status") != "done":
