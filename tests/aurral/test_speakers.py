@@ -239,6 +239,32 @@ async def test_controls_are_forwarded(hass: HomeAssistant, aurral: FakeAurral, r
     assert [t.track_id for t in session.queue] == [120] and "/57/120?" in speaker.urls[-1]
 
 
+async def test_skip_on_the_last_track_keeps_the_music(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_track", {"library_album_id": 57, "library_track_id": 119}, blocking=True)
+    speaker.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    assert len(session.queue) == 1
+    assert not hass.states.get(PLAYER).attributes["supported_features"] & MediaPlayerEntityFeature.NEXT_TRACK
+    # Home Assistant refuses the call, and a direct call changes nothing either way.
+    await session.async_next()
+    await hass.async_block_till_done()
+    assert session.active and len(speaker.urls) == 1 and not any(c[0] == "stop" for c in speaker.calls)
+    assert hass.states.get(PLAYER).state == "playing"
+
+    # With a second track queued, or repeat all, Next comes back.
+    await hass.services.async_call(DOMAIN, "play_track", {"library_album_id": 57, "library_track_id": 120, "enqueue": "add"}, blocking=True)
+    assert hass.states.get(PLAYER).attributes["supported_features"] & MediaPlayerEntityFeature.NEXT_TRACK
+    await _call(hass, "media_next_track")
+    assert "/57/120?" in speaker.urls[-1]
+    assert not hass.states.get(PLAYER).attributes["supported_features"] & MediaPlayerEntityFeature.NEXT_TRACK
+    await _call(hass, "repeat_set", repeat="all")
+    await _call(hass, "media_next_track")
+    assert "/57/119?" in speaker.urls[-1]
+
+
 async def test_play_with_empty_queue_resumes_aurrals_saved_queue(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
     entry, speaker = rig
     await _call(hass, "select_source", source="Kitchen")

@@ -185,6 +185,9 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
         pick = MediaPlayerEntityFeature.SELECT_SOURCE if self._data.speaker_entities else 0
         if (speaker := self._speaker) is not None:
             features = BASE_FEATURES | SPEAKER_FEATURES
+            if not speaker.has_next:
+                # The last track has nothing after it, so the card greys out Next.
+                features &= ~MediaPlayerEntityFeature.NEXT_TRACK
             if speaker.target_supports(MediaPlayerEntityFeature.SEEK):
                 features |= MediaPlayerEntityFeature.SEEK
             if speaker.target_supports(MediaPlayerEntityFeature.VOLUME_SET):
