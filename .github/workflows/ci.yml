@@ -54,6 +54,13 @@ jobs:
       - name: Check helper scripts compile
         run: python3 -m py_compile tools/*.py
 
+      - name: Run helper script tests
+        run: |
+          for file in tests/*/run.py; do
+            echo "python3 $file"
+            python3 "$file"
+          done
+
   integration:
     name: Home Assistant integration tests
     runs-on: ubuntu-latest
