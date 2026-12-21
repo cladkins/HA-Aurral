@@ -2,6 +2,8 @@
 
 An [Aurral](https://github.com/lklynet/aurral) plugin that fills your Library from what people actually listen to.
 
+> **Not affiliated with Aurral.** This plugin is an independent community project. The Aurral project and its maintainers did not make it and do not endorse or support it. Report problems in [this repository](https://github.com/cladkins/HA-Aurral/issues), not to Aurral.
+
 It does three jobs. Each one asks Aurral to do the work through Aurral's own API, so downloads go through the download sources you already set up and land in your Library folder. The plugin downloads nothing itself.
 
 | Job | Default | What it does |

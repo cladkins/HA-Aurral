@@ -2,7 +2,9 @@
 
 Add-ons that connect [Aurral](https://github.com/lklynet/aurral), a self-hosted music server, with [Home Assistant](https://www.home-assistant.io/).
 
-This is a community project. It is not part of Aurral or Home Assistant.
+> **Not affiliated with Aurral.** This is an independent community project. It is not made, endorsed, or supported by the Aurral project or its maintainers, and it is not part of Home Assistant. "Aurral" and "Home Assistant" are the names of their own projects and are used here only to say what this software works with.
+>
+> For problems with this integration, card, or plugin, open an issue in [this repository](https://github.com/cladkins/HA-Aurral/issues). Do not report them to the Aurral project.
 
 ## What's here
 
@@ -273,6 +275,10 @@ cd card && npm ci && npm run check
 ```
 
 Every pull request runs these tests, hassfest, HACS validation, and a CodeQL security scan.
+
+## Affiliation
+
+HA-Aurral is not affiliated with the [Aurral](https://github.com/lklynet/aurral) project. It talks to an Aurral server you run yourself, through Aurral's API. Parts of it rely on behavior Aurral does not document, so an Aurral update can break them without notice. When that happens, the fix belongs here, not with Aurral.
 
 ## License
 
