@@ -20,6 +20,7 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityFeature,
     MediaPlayerState,
     MediaType,
+    RepeatMode,
     SearchMedia,
     SearchMediaQuery,
 )
@@ -59,6 +60,8 @@ SPEAKER_FEATURES = (
     | MediaPlayerEntityFeature.PLAY_MEDIA
     | MediaPlayerEntityFeature.MEDIA_ENQUEUE
     | MediaPlayerEntityFeature.SELECT_SOURCE
+    | MediaPlayerEntityFeature.SHUFFLE_SET
+    | MediaPlayerEntityFeature.REPEAT_SET
 )
 VOLUME_FEATURES = MediaPlayerEntityFeature.VOLUME_SET | MediaPlayerEntityFeature.VOLUME_MUTE
 ROOT_ID = "aurral:albums"
@@ -274,8 +277,17 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
 
     @property
     def shuffle(self) -> bool | None:
+        if (speaker := self._speaker) is not None:
+            return speaker.shuffle
         live = self._live
-        return live.shuffle if live is not None and self._speaker is None else None
+        return live.shuffle if live is not None else None
+
+    @property
+    def repeat(self) -> RepeatMode | None:
+        if (speaker := self._speaker) is not None:
+            return RepeatMode(speaker.repeat)
+        live = self._live
+        return RepeatMode(live.repeat) if live is not None else None
 
     @property
     def source(self) -> str | None:
@@ -371,13 +383,24 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
             return
         await async_send(self._data, {"type": "set_muted", "muted": bool(mute)})
 
+    async def async_set_repeat(self, repeat: RepeatMode) -> None:
+        if (speaker := self._speaker) is None:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_speaker")
+        speaker.set_repeat(str(repeat.value if isinstance(repeat, RepeatMode) else repeat))
+        await self._data.async_save_choices()
+
     async def async_set_shuffle(self, shuffle: bool) -> None:
+        if (speaker := self._speaker) is not None:
+            speaker.set_shuffle(shuffle)
+            await self._data.async_save_choices()
+            return
         await async_send(self._data, {"type": "set_shuffle", "enabled": bool(shuffle)})
 
     async def async_select_source(self, source: str) -> None:
         """Choose a Home Assistant speaker or an open Aurral player."""
         if (entity_id := self._speaker_labels().get(source)) is not None:
             await self._data.speakers.async_set_target(entity_id)
+            await self._data.async_save_choices()
             return
         player = self._data.player
         if player is None:
@@ -387,6 +410,7 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
         except PlayerError as err:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_player") from err
         await self._data.speakers.async_set_target(None)
+        await self._data.async_save_choices()
 
     async def async_play_media(self, media_type: MediaType | str, media_id: str, **kwargs: Any) -> None:
         album_id, track_id = parse_media_id(media_id)

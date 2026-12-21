@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
@@ -105,6 +106,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: AurralConfigEntry) -> bo
         ),
     )
 
+    # Bring back the playback device and modes chosen before the last restart.
+    data.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+    saved = await data.store.async_load() or {}
+    speakers.shuffle = saved.get("shuffle") is True
+    speakers.repeat = saved.get("repeat") if saved.get("repeat") in ("off", "all", "one") else "off"
+    if saved.get("speaker") in data.speaker_entities:
+        await speakers.async_set_target(saved["speaker"])
+
     if password := entry.data.get(CONF_PASSWORD):
 
         @callback
@@ -128,6 +137,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AurralConfigEntry) -> bo
             on_auth_failed=on_auth_failed,
             on_server_event=on_server_event,
         )
+        if isinstance(saved.get("device"), str):
+            data.player.preferred_device = saved["device"]
         entry.async_create_background_task(hass, data.player.run(), "aurral_player_channel")
 
     entry.runtime_data = data
@@ -138,3 +149,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AurralConfigEntry) -> bo
 async def async_unload_entry(hass: HomeAssistant, entry: AurralConfigEntry) -> bool:
     """Unload a config entry. The background task is cancelled by Home Assistant."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: AurralConfigEntry) -> None:
+    """Delete the remembered playback choices with the entry."""
+    await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}").async_remove()
