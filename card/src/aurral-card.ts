@@ -372,6 +372,8 @@ export class AurralCard extends LitElement {
   @state() private _playlists?: PlaylistRow[];
   @state() private _playlistsLoading = false;
   private _timer?: number;
+  /** The device the user last picked on this card, which overrides the card's default. */
+  private _pickedDevice?: string;
   private _searchSeq = 0;
 
   static getConfigElement(): HTMLElement {
@@ -635,6 +637,12 @@ export class AurralCard extends LitElement {
     const stateObj = this._stateObj;
     const name = this._defaultDevice;
     if (!stateObj || !name || stateObj.attributes.source === name) return;
+    // A device picked on this card wins over the default, for as long as the player
+    // stays on it. Once the player moves elsewhere, the default applies again.
+    if (this._pickedDevice !== undefined) {
+      if (stateObj.attributes.source === this._pickedDevice) return;
+      this._pickedDevice = undefined;
+    }
     const busy = stateObj.state === "playing" || stateObj.state === "paused" || stateObj.state === "buffering";
     if (busy && !replacing) return;
     if (!this._supports(FEATURE.SELECT_SOURCE)) return;
@@ -654,6 +662,7 @@ export class AurralCard extends LitElement {
   }
 
   private async _selectDevice(name: string): Promise<void> {
+    this._pickedDevice = name;
     await this._player("select_source", { source: name });
   }
 

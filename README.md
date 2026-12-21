@@ -217,6 +217,7 @@ The card then shows chips for those devices only. Leave the list empty to show e
 - The card switches to its default device when it starts new music: Play on an album, song, or playlist, or the Play button while nothing is on.
 - Music that is playing or paused on another device stays there when you press Play or add a song to the queue.
 - Starting a new album, song, or playlist from the card moves the music to the card's default device. The player holds one queue, so the other device stops.
+- A device chip you tap on the card wins over the default. The card keeps your pick for as long as the player stays on that device. When the player moves to another device from somewhere else, or the page reloads, the default applies again.
 - The default chip shows a "default" tag. A name that matches no device does nothing.
 
 The layout takes its cues from the Mediocre Media Player Cards project by Anton T. Adamsen. No code from that project is used.
