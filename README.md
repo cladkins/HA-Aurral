@@ -202,7 +202,7 @@ The visual editor picks the Aurral media player, sets the library album order, a
 
 **Radio.** Start radio builds a station from a song, an album, or an artist. Aurral picks the songs, from your Library only. A song station opens with the song itself. On a Home Assistant speaker the station asks Aurral for more songs when three or fewer are left, and ends when your Library has nothing new to offer. On an Aurral player the station is one batch of 50 songs. An artist outside your Library works when Aurral has a metadata source for similar artists. The `aurral.play_radio` action does the same from automations.
 
-**Devices to show, per card.** In the visual editor, add device names under "Devices to show", one entry per device, as the chips show them. In YAML:
+**Devices to show, per card.** In the visual editor, tick devices under "Devices to show". The list holds the devices the chosen Aurral player offers. In YAML:
 
 ```yaml
 devices:
@@ -212,7 +212,7 @@ devices:
 
 The card then shows chips for those devices only. Leave the list empty to show every device. The list hides chips on this card. Other cards, and the default device below, are not affected.
 
-**Default playback device, per card.** In the visual editor, type a device name into "Default playback device", as the device chip shows it. In YAML, set `default_device: Kitchen`. Each card holds its own default, so the kitchen tablet sends music to the kitchen and the office tablet to the office.
+**Default playback device, per card.** In the visual editor, pick a device under "Default playback device". In YAML, set `default_device: Kitchen`. Each card holds its own default, so the kitchen tablet sends music to the kitchen and the office tablet to the office.
 
 - The card switches to its default device when it starts new music: Play on an album, song, or playlist, or the Play button while nothing is on.
 - Music that is playing or paused on another device stays there when you press Play or add a song to the queue.

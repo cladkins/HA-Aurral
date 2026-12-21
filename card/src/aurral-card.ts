@@ -192,6 +192,164 @@ export const currentPosition = (stateObj: StateObj, now: number): number => {
 const icon = (path: string): TemplateResult =>
   html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d=${path}></path></svg>`;
 
+const EDITOR_TYPE = "aurral-card-editor";
+const EDITOR_DEFAULTS = {
+  show_search: true,
+  show_volume: true,
+  show_devices: true,
+  show_queue: true,
+  show_library: true,
+  show_playlists: true,
+  show_radio: true,
+};
+
+const EDITOR_LABELS: Record<string, string> = {
+  entity: "Aurral player",
+  title: "Title (optional)",
+  show_search: "Show the Search button",
+  show_volume: "Show the volume slider",
+  show_devices: "Show the playback device chips",
+  devices: "Devices to show (optional)",
+  default_device: "Default playback device (optional)",
+  show_queue: "Show the Queue button",
+  show_library: "Show the Library button",
+  show_playlists: "Show the Playlists button",
+  show_radio: "Show the Start radio buttons",
+  library_sort: "Library album order",
+};
+
+/** The device names a player offers, as the card's chips show them. */
+const offeredDevices = (stateObj: StateObj | undefined): string[] => {
+  const list = stateObj?.attributes.source_list;
+  return Array.isArray(list) ? list.filter((d): d is string => typeof d === "string" && d !== "") : [];
+};
+
+/** The editor form. The device fields list the devices the chosen player offers. */
+export const editorSchema = (offered: string[], config: Partial<AurralCardConfig>): unknown[] => {
+  const listed = Array.isArray(config.devices) ? config.devices.filter((d): d is string => typeof d === "string") : [];
+  const chosen = typeof config.default_device === "string" ? config.default_device : "";
+  // Keep a saved name in the list even when the player no longer offers it.
+  const merge = (extra: string[]) => {
+    const seen = new Set(offered.map((name) => name.toLowerCase()));
+    return [...offered, ...extra.filter((name) => name && !seen.has(name.toLowerCase()))];
+  };
+  const option = (name: string) => ({ value: name, label: name });
+  return [
+    { name: "entity", required: true, selector: { entity: { filter: { domain: "media_player", integration: DOMAIN } } } },
+    { name: "title", selector: { text: {} } },
+    { name: "show_search", selector: { boolean: {} } },
+    { name: "show_volume", selector: { boolean: {} } },
+    { name: "show_devices", selector: { boolean: {} } },
+    {
+      name: "devices",
+      // Tick boxes when the player lists devices. Free text when it lists none yet.
+      selector: {
+        select: offered.length
+          ? { multiple: true, mode: "list", options: merge(listed).map(option) }
+          : { multiple: true, custom_value: true, options: listed.map(option) },
+      },
+    },
+    {
+      name: "default_device",
+      selector: {
+        select: {
+          mode: "dropdown",
+          custom_value: true,
+          options: [{ value: "", label: "No default" }, ...merge([chosen]).map(option)],
+        },
+      },
+    },
+    { name: "show_queue", selector: { boolean: {} } },
+    { name: "show_library", selector: { boolean: {} } },
+    { name: "show_playlists", selector: { boolean: {} } },
+    { name: "show_radio", selector: { boolean: {} } },
+    {
+      name: "library_sort",
+      selector: {
+        select: {
+          mode: "dropdown",
+          options: [
+            { value: "default", label: "Aurral default" },
+            { value: "played", label: "Recently played" },
+            { value: "plays", label: "Most played" },
+            { value: "released", label: "Newest release" },
+            { value: "random", label: "Random" },
+          ],
+        },
+      },
+    },
+  ];
+};
+
+/** Home Assistant loads its form element on demand. A built-in card editor brings it in. */
+const loadHaForm = async (): Promise<boolean> => {
+  if (customElements.get("ha-form")) return true;
+  try {
+    const helpers = await (window as unknown as { loadCardHelpers?: () => Promise<any> }).loadCardHelpers?.();
+    helpers?.createCardElement?.({ type: "button" });
+    await customElements.whenDefined("hui-button-card");
+    await (customElements.get("hui-button-card") as any)?.getConfigElement?.();
+  } catch {
+    // Fall through to the wait below.
+  }
+  return Promise.race([
+    customElements.whenDefined("ha-form").then(() => true),
+    new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 5000)),
+  ]);
+};
+
+@customElement(EDITOR_TYPE)
+export class AurralCardEditor extends LitElement {
+  @property({ attribute: false }) hass?: Hass;
+  @state() private _config?: AurralCardConfig;
+  @state() private _form: "loading" | "ready" | "missing" = "loading";
+
+  setConfig(config: AurralCardConfig): void {
+    this._config = config;
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    void loadHaForm().then((found) => {
+      this._form = found ? "ready" : "missing";
+    });
+  }
+
+  private _changed(event: CustomEvent<{ value: Record<string, unknown> }>): void {
+    event.stopPropagation();
+    const config: Record<string, unknown> = { ...this._config, ...event.detail.value };
+    // Empty choices mean "not set", so they leave the saved config.
+    if (!Array.isArray(config.devices) || !config.devices.length) delete config.devices;
+    if (typeof config.default_device !== "string" || !config.default_device.trim()) delete config.default_device;
+    if (!config.title) delete config.title;
+    this._config = config as unknown as AurralCardConfig;
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
+  }
+
+  protected override render(): TemplateResult | typeof nothing {
+    if (!this._config || !this.hass) return nothing;
+    if (this._form === "loading") return html`<p>Loading the editor</p>`;
+    if (this._form === "missing")
+      return html`<p>The visual editor did not load. Reload the page, or edit the card in YAML.</p>`;
+    const offered = offeredDevices(this.hass.states[this._config.entity]);
+    const help = offered.length
+      ? ""
+      : " This player lists no devices yet. Add speakers in the Aurral integration options, or type a name.";
+    const helpers: Record<string, string> = {
+      devices: `Tick the devices this card shows as chips. Leave all unticked to show every device.${help}`,
+      default_device: `Music started from this card goes to this device. Pick "No default" to keep the device in use.${help}`,
+    };
+    return html`<ha-form
+      .hass=${this.hass}
+      .data=${{ ...EDITOR_DEFAULTS, library_sort: "default", devices: [], default_device: "", ...this._config }}
+      .schema=${editorSchema(offered, this._config)}
+      .computeLabel=${(schema: { name: string }) => EDITOR_LABELS[schema.name]}
+      .computeHelper=${(schema: { name: string }) => helpers[schema.name]}
+      @value-changed=${this._changed}
+    ></ha-form>`;
+  }
+}
+
 @customElement(CARD_TYPE)
 export class AurralCard extends LitElement {
   @property({ attribute: false }) hass?: Hass;
@@ -216,64 +374,8 @@ export class AurralCard extends LitElement {
   private _timer?: number;
   private _searchSeq = 0;
 
-  static getConfigForm() {
-    return {
-      schema: [
-        {
-          name: "entity",
-          required: true,
-          selector: { entity: { filter: { domain: "media_player", integration: DOMAIN } } },
-        },
-        { name: "title", selector: { text: {} } },
-        { name: "show_search", default: true, selector: { boolean: {} } },
-        { name: "show_volume", default: true, selector: { boolean: {} } },
-        { name: "show_devices", default: true, selector: { boolean: {} } },
-        { name: "devices", selector: { select: { multiple: true, custom_value: true, options: [] } } },
-        { name: "default_device", selector: { text: {} } },
-        { name: "show_queue", default: true, selector: { boolean: {} } },
-        { name: "show_library", default: true, selector: { boolean: {} } },
-        { name: "show_playlists", default: true, selector: { boolean: {} } },
-        { name: "show_radio", default: true, selector: { boolean: {} } },
-        {
-          name: "library_sort",
-          default: "default",
-          selector: {
-            select: {
-              mode: "dropdown",
-              options: [
-                { value: "default", label: "Aurral default" },
-                { value: "played", label: "Recently played" },
-                { value: "plays", label: "Most played" },
-                { value: "released", label: "Newest release" },
-                { value: "random", label: "Random" },
-              ],
-            },
-          },
-        },
-      ],
-      computeLabel: (schema: { name: string }) =>
-        ({
-          entity: "Aurral player",
-          title: "Title (optional)",
-          show_search: "Show the Search button",
-          show_volume: "Show the volume slider",
-          show_devices: "Show the playback device chips",
-          devices: "Devices to show (optional)",
-          default_device: "Default playback device (optional)",
-          show_queue: "Show the Queue button",
-          show_library: "Show the Library button",
-          show_playlists: "Show the Playlists button",
-          show_radio: "Show the Start radio buttons",
-          library_sort: "Library album order",
-        })[schema.name],
-      computeHelper: (schema: { name: string }) =>
-        ({
-          devices:
-            "Type a device name as its chip shows it, then press Enter. Add one entry per device. Leave empty to show every device.",
-          default_device:
-            "Music started from this card goes to this device. Type the name as the device chip shows it, for example Kitchen. Leave empty to keep the device in use.",
-        })[schema.name],
-    };
+  static getConfigElement(): HTMLElement {
+    return document.createElement(EDITOR_TYPE);
   }
 
   static getStubConfig(hass: Hass): AurralCardConfig {
