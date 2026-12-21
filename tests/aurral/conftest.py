@@ -1,0 +1,259 @@
+"""A fake Aurral server for tests. No live server is needed."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from aiohttp import WSMsgType, web
+import pytest
+
+API_KEY = "test-api-key-0123456789"
+PASSWORD = "correct horse battery"
+USERNAME = "homeassistant"
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+
+TRACK = {
+    "entryId": "e1",
+    "id": "119",
+    "title": "Dandelion",
+    "artist": "Oliver Hazard",
+    "album": "The Flood",
+    "src": "/library/stream/57/119",
+    "artwork": "/library/albums/57/cover?v=ae87",
+    "durationMs": 190700,
+    "libraryTrackId": 119,
+    "libraryAlbumId": 57,
+}
+
+
+def player_state(**changes: Any) -> dict[str, Any]:
+    state = {
+        "revision": 1,
+        "queueIncluded": True,
+        "queue": [TRACK, {**TRACK, "entryId": "e2", "id": "120", "title": "So Cool"}],
+        "currentIndex": 0,
+        "currentTrack": TRACK,
+        "isPlaying": True,
+        "isStarting": False,
+        "isLoading": False,
+        "position": 54.3,
+        "duration": 190.7,
+        "volume": 0.7,
+        "muted": False,
+        "canSetVolume": True,
+        "isShuffleEnabled": False,
+        "repeatMode": "off",
+        "outputLabel": None,
+        "playbackError": None,
+        "updatedAt": 0,
+    }
+    state.update(changes)
+    return state
+
+
+class FakeAurral:
+    """Just enough of Aurral 3.4 for the integration."""
+
+    def __init__(self) -> None:
+        self.api_version: Any = 2
+        self.user = {"id": 7, "username": USERNAME, "role": "user", "permissions": {"addAlbum": True}}
+        self.password = PASSWORD
+        self.tokens: set[str] = set()
+        self.logins = 0
+        self.logouts = 0
+        self.requests: list[tuple[str, str, Any]] = []
+        self.keys_in_urls = 0
+        self.download_status = 202
+        self.devices = [
+            {"clientId": "browser-1", "name": "Firefox on Mac", "kind": "web", "isPlaying": True, "hasQueue": True}
+        ]
+        self.state: Any = player_state()
+        self.commands: list[dict[str, Any]] = []
+        self.command_ok = True
+        self.sockets: list[web.WebSocketResponse] = []
+        self.reject_ws_once = False
+        self.app = web.Application(middlewares=[self._record])
+        add = self.app.router.add_route
+        add("GET", "/api/health/bootstrap", self.bootstrap)
+        add("GET", "/api/auth/me", self.me)
+        add("POST", "/api/auth/login", self.login)
+        add("POST", "/api/auth/logout", self.logout)
+        add("GET", "/api/search/unified", self.search)
+        add("GET", "/api/play-queue", self.play_queue)
+        add("GET", "/api/library/downloads/active", self.downloads)
+        add("POST", "/api/library/downloads/track", self.download_track)
+        add("GET", "/api/library", self.library)
+        add("GET", "/api/library/albums/{album_id}", self.album)
+        add("GET", "/api/library/albums/{album_id}/cover", self.cover)
+        add("GET", "/api/library/tracks", self.tracks)
+        add("GET", "/ws", self.websocket)
+
+    @web.middleware
+    async def _record(self, request: web.Request, handler: Any) -> web.StreamResponse:
+        body = await request.json() if request.can_read_body else None
+        self.requests.append((request.method, request.path, body))
+        if API_KEY in str(request.rel_url):
+            self.keys_in_urls += 1
+        return await handler(request)
+
+    def _authed(self, request: web.Request) -> bool:
+        return request.headers.get("X-Api-Key") == API_KEY
+
+    def _deny(self) -> web.Response:
+        return web.json_response({"error": "Unauthorized"}, status=401)
+
+    async def bootstrap(self, request: web.Request) -> web.Response:
+        return web.json_response(
+            {"status": "ok", "appVersion": "3.4.1", "authRequired": True, "api": {"version": self.api_version, "features": []}}
+        )
+
+    async def me(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        return web.json_response({"user": self.user, "expiresAt": None})
+
+    async def login(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        if body.get("username") != self.user["username"] or body.get("password") != self.password:
+            return web.json_response({"error": "Invalid username or password"}, status=401)
+        self.logins += 1
+        token = f"session-token-{self.logins}"
+        self.tokens.add(token)
+        return web.json_response({"token": token, "expiresAt": 0, "user": self.user})
+
+    async def logout(self, request: web.Request) -> web.Response:
+        token = request.headers.get("Authorization", "").removeprefix("Bearer ")
+        self.tokens.discard(token)
+        self.logouts += 1
+        return web.json_response({"success": True})
+
+    async def search(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        return web.json_response(
+            {
+                "query": request.query.get("q"),
+                "tracks": [
+                    {
+                        "type": "track", "title": "Dandelion", "artistName": "Oliver Hazard",
+                        "albumTitle": "The Flood", "libraryTrackId": "119", "libraryAlbumId": "57",
+                        "inLibrary": True, "durationMs": 190700, "coverUrl": "/library/albums/57/cover",
+                        "trackMbid": "0E3C4A5B-1111-2222-3333-444455556666",
+                    },
+                    {
+                        "type": "track", "title": "One More Time", "artistName": "Daft Punk",
+                        "albumTitle": "Discovery", "libraryTrackId": None, "libraryAlbumId": None,
+                        "inLibrary": False, "coverUrl": "https://cdn.example.org/cover.jpg",
+                        "artistMbid": "056e4f3e-d505-4dad-8ec1-d04f521cbb56",
+                    },
+                    {"type": "track", "title": "Evil", "artistName": "X", "inLibrary": True,
+                     "libraryTrackId": "1 OR 1=1", "libraryAlbumId": "../../etc", "coverUrl": "http://169.254.169.254/x"},
+                ],
+                "albums": [{"type": "album", "id": "48117b90-a16e-34ca-a514-19c702df1158", "title": "The Flood",
+                            "artistName": "Oliver Hazard", "libraryId": "57", "inLibrary": True}],
+                "artists": [{"type": "artist", "id": "056e4f3e-d505-4dad-8ec1-d04f521cbb56", "name": "Daft Punk", "inLibrary": False}],
+            }
+        )
+
+    async def play_queue(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        track = {"id": "119", "title": "Dandelion", "artist": "Oliver Hazard", "album": "The Flood",
+                 "durationMs": 190700, "artworkUrl": "/api/library/artwork/album/57", "streamPath": "/library/stream/57/119"}
+        return web.json_response({"queue": {"changed": 1, "changedBy": "x", "tracks": [track, track], "currentIndex": 0, "positionMs": 0}})
+
+    async def downloads(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        return web.json_response({"albums": [], "artists": [], "tracks": [{}, {}, {}]})
+
+    async def download_track(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        if self.download_status == 403:
+            return web.json_response({"error": "Forbidden"}, status=403)
+        return web.json_response({"success": True, "queued": True, "jobId": "j1"}, status=self.download_status)
+
+    async def library(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        return web.json_response({"kind": "albums", "page": 1, "pageSize": 100, "total": 1, "hasMore": False,
+                                  "albums": [{"id": 57, "title": "The Flood"}, {"id": "bad", "title": "Nope"}]})
+
+    async def album(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        return web.json_response({"id": request.match_info["album_id"], "title": "The Flood", "artistName": "Oliver Hazard"})
+
+    async def cover(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        return web.Response(body=PNG, content_type="image/png")
+
+    async def tracks(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        album = request.query["albumId"]
+        return web.json_response(
+            [
+                {"id": "120", "albumId": album, "title": "So Cool", "trackNumber": 2, "discNumber": 1,
+                 "length": 200000, "streamPath": f"/library/file-stream/{album}/120"},
+                {"id": "119", "albumId": album, "title": "Dandelion", "trackNumber": 1, "discNumber": 1,
+                 "length": 190700, "streamPath": f"/library/file-stream/{album}/119"},
+                {"id": "121", "albumId": album, "title": "Missing", "trackNumber": 3, "streamPath": None},
+            ]
+        )
+
+    async def websocket(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        token = request.query.get("token")
+        if token not in self.tokens or self.reject_ws_once:
+            self.reject_ws_once = False
+            self.tokens.discard(token or "")
+            await ws.close(code=4401, message=b"Unauthorized")
+            return ws
+        self.sockets.append(ws)
+        await ws.send_json({"type": "connected", "clientId": "ha-1", "subscriptions": ["status"], "version": "3.4.1"})
+        async for message in ws:
+            if message.type is not WSMsgType.TEXT:
+                continue
+            data = json.loads(message.data)
+            kind = data.get("type")
+            if kind == "player_hello":
+                await self.send_roster(ws)
+            elif kind == "player_attach" and data.get("targetClientId"):
+                await ws.send_json({"type": "player_state", "channel": "player-connect",
+                                    "fromClientId": data["targetClientId"], "state": self.state})
+            elif kind == "player_command":
+                self.commands.append(data)
+                await ws.send_json({"type": "player_command_result", "channel": "player-connect",
+                                    "requestId": data["requestId"], "fromClientId": data["targetClientId"],
+                                    "ok": self.command_ok, **({} if self.command_ok else {"error": "nope"})})
+        self.sockets.remove(ws)
+        return ws
+
+    async def send_roster(self, ws: web.WebSocketResponse | None = None) -> None:
+        for socket in [ws] if ws else list(self.sockets):
+            await socket.send_json({"type": "player_roster", "channel": "player-connect", "selfClientId": "ha-1",
+                                    "devices": [{"clientId": "ha-1", "name": "Home Assistant"}, *self.devices]})
+
+    async def push(self, payload: dict[str, Any]) -> None:
+        for socket in list(self.sockets):
+            await socket.send_json(payload)
+
+
+@pytest.fixture
+async def aurral(aiohttp_server: Any, socket_enabled: None) -> FakeAurral:
+    fake = FakeAurral()
+    server = await aiohttp_server(fake.app)
+    fake.url = f"http://127.0.0.1:{server.port}"
+    return fake
+
+
+async def wait_for(predicate: Any, timeout: float = 5.0) -> None:
+    async with asyncio.timeout(timeout):
+        while not predicate():
+            await asyncio.sleep(0.01)

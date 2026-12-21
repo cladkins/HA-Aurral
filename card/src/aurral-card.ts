@@ -1,0 +1,743 @@
+import { LitElement, html, css, nothing, type TemplateResult } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+
+const CARD_TYPE = "aurral-card";
+const DOMAIN = "aurral";
+
+const FEATURE = {
+  PAUSE: 1,
+  SEEK: 2,
+  VOLUME_SET: 4,
+  PREVIOUS: 16,
+  NEXT: 32,
+  PLAY_MEDIA: 512,
+  PLAY: 16384,
+} as const;
+
+const ICON = {
+  play: "M8,5.14V19.14L19,12.14L8,5.14Z",
+  pause: "M14,19H18V5H14M6,19H10V5H6V19Z",
+  next: "M16,18H18V6H16M6,18L14.5,12L6,6V18Z",
+  previous: "M6,18V6H8V18H6M9.5,12L18,6V18L9.5,12Z",
+  search:
+    "M9.5,3A6.5,6.5 0 0,1 16,9.5C16,11.11 15.41,12.59 14.44,13.73L14.71,14H15.5L20.5,19L19,20.5L14,15.5V14.71L13.73,14.44C12.59,15.41 11.11,16 9.5,16A6.5,6.5 0 0,1 3,9.5A6.5,6.5 0 0,1 9.5,3M9.5,5C7,5 5,7 5,9.5C5,12 7,14 9.5,14C12,14 14,12 14,9.5C14,7 12,5 9.5,5Z",
+  plus: "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z",
+  check: "M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z",
+  queue: "M3 16H10V14H3M18 14V10H16V14H12V16H16V20H18V16H22V14M14 6H3V8H14M14 10H3V12H14V10Z",
+  close:
+    "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
+  note: "M12,3V12.26C11.5,12.09 11,12 10.5,12C8,12 6,14 6,16.5C6,19 8,21 10.5,21C13,21 15,19 15,16.5V6H19V3H12Z",
+  volume:
+    "M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z",
+} as const;
+
+interface StateObj {
+  state: string;
+  attributes: Record<string, unknown>;
+}
+
+interface Hass {
+  states: Record<string, StateObj | undefined>;
+  entities?: Record<string, { platform?: string } | undefined>;
+  callService(domain: string, service: string, data?: Record<string, unknown>): Promise<unknown>;
+  callWS<T>(message: Record<string, unknown>): Promise<T>;
+  fetchWithAuth(path: string, init?: RequestInit): Promise<Response>;
+}
+
+export interface AurralCardConfig {
+  type?: string;
+  entity: string;
+  title?: string;
+  show_search?: boolean;
+  show_volume?: boolean;
+}
+
+interface TrackResult {
+  title: string;
+  artist: string | null;
+  album: string | null;
+  in_library: boolean;
+  library_album_id: number | null;
+  library_track_id: number | null;
+  track_mbid: string | null;
+  album_mbid: string | null;
+  artist_mbid: string | null;
+  image_url?: string;
+  image_path?: string;
+}
+
+interface AlbumResult {
+  title: string;
+  artist: string | null;
+  in_library: boolean;
+  library_album_id: number | null;
+  image_url?: string;
+  image_path?: string;
+}
+
+interface SearchResponse {
+  tracks: TrackResult[];
+  albums: AlbumResult[];
+}
+
+type RowStatus = "busy" | "done" | "error";
+
+export const formatTime = (seconds: number): string => {
+  const total = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+  const minutes = Math.floor(total / 60);
+  const rest = String(total % 60).padStart(2, "0");
+  return minutes >= 60
+    ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${rest}`
+    : `${minutes}:${rest}`;
+};
+
+export const currentPosition = (stateObj: StateObj, now: number): number => {
+  const position = Number(stateObj.attributes.media_position);
+  if (!Number.isFinite(position)) return 0;
+  const duration = Number(stateObj.attributes.media_duration) || Infinity;
+  const updated = Date.parse(String(stateObj.attributes.media_position_updated_at ?? ""));
+  const elapsed = stateObj.state === "playing" && Number.isFinite(updated) ? (now - updated) / 1000 : 0;
+  return Math.min(duration, Math.max(0, position + elapsed));
+};
+
+const icon = (path: string): TemplateResult =>
+  html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d=${path}></path></svg>`;
+
+@customElement(CARD_TYPE)
+export class AurralCard extends LitElement {
+  @property({ attribute: false }) hass?: Hass;
+  @state() private _config?: AurralCardConfig;
+  @state() private _now = Date.now();
+  @state() private _query = "";
+  @state() private _results?: SearchResponse;
+  @state() private _searching = false;
+  @state() private _error = "";
+  @state() private _status: Record<string, RowStatus> = {};
+  @state() private _images: Record<string, string> = {};
+  private _timer?: number;
+  private _searchSeq = 0;
+
+  static getConfigForm() {
+    return {
+      schema: [
+        {
+          name: "entity",
+          required: true,
+          selector: { entity: { filter: { domain: "media_player", integration: DOMAIN } } },
+        },
+        { name: "title", selector: { text: {} } },
+        { name: "show_search", default: true, selector: { boolean: {} } },
+        { name: "show_volume", default: true, selector: { boolean: {} } },
+      ],
+      computeLabel: (schema: { name: string }) =>
+        ({
+          entity: "Aurral player",
+          title: "Title (optional)",
+          show_search: "Show search and add to library",
+          show_volume: "Show volume slider",
+        })[schema.name],
+    };
+  }
+
+  static getStubConfig(hass: Hass): AurralCardConfig {
+    const entity = Object.keys(hass.states).find(
+      (id) => id.startsWith("media_player.") && hass.entities?.[id]?.platform === DOMAIN,
+    );
+    return { entity: entity ?? "", show_search: true, show_volume: true };
+  }
+
+  setConfig(config: AurralCardConfig): void {
+    if (!config || typeof config.entity !== "string" || !config.entity.startsWith("media_player.")) {
+      throw new Error("Pick the Aurral media player entity");
+    }
+    this._config = { show_search: true, show_volume: true, ...config };
+  }
+
+  getCardSize(): number {
+    return this._config?.show_search ? 6 : 3;
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6, rows: "auto" };
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this._timer = window.setInterval(() => {
+      if (this._stateObj?.state === "playing") this._now = Date.now();
+    }, 1000);
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.clearInterval(this._timer);
+    Object.values(this._images).forEach((url) => URL.revokeObjectURL(url));
+    this._images = {};
+  }
+
+  private get _stateObj(): StateObj | undefined {
+    return this._config ? this.hass?.states[this._config.entity] : undefined;
+  }
+
+  private _supports(flag: number): boolean {
+    return (Number(this._stateObj?.attributes.supported_features) & flag) !== 0;
+  }
+
+  private get _entryId(): string | undefined {
+    const id = this._stateObj?.attributes.config_entry_id;
+    return typeof id === "string" ? id : undefined;
+  }
+
+  private async _player(service: string, data: Record<string, unknown> = {}): Promise<void> {
+    try {
+      this._error = "";
+      await this.hass!.callService("media_player", service, { entity_id: this._config!.entity, ...data });
+    } catch (err) {
+      this._error = this._message(err);
+    }
+  }
+
+  private _message(err: unknown): string {
+    const message = (err as { message?: unknown })?.message;
+    return typeof message === "string" && message ? message : "Something went wrong";
+  }
+
+  private _seek(event: MouseEvent): void {
+    const duration = Number(this._stateObj?.attributes.media_duration);
+    if (!this._supports(FEATURE.SEEK) || !(duration > 0)) return;
+    const bar = event.currentTarget as HTMLElement;
+    const rect = bar.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+    void this._player("media_seek", { seek_position: Math.round(ratio * duration) });
+  }
+
+  private async _search(event?: Event): Promise<void> {
+    event?.preventDefault();
+    const query = this._query.trim();
+    if (!query || !this.hass) return;
+    const seq = ++this._searchSeq;
+    this._searching = true;
+    this._error = "";
+    try {
+      const data: Record<string, unknown> = { query, limit: 8 };
+      if (this._entryId) data.config_entry_id = this._entryId;
+      const result = await this.hass.callWS<{ response: SearchResponse }>({
+        type: "call_service",
+        domain: DOMAIN,
+        service: "search",
+        service_data: data,
+        return_response: true,
+      });
+      if (seq !== this._searchSeq) return;
+      this._results = result.response;
+      this._status = {};
+      [...result.response.tracks, ...result.response.albums].forEach((item) => void this._loadImage(item.image_path));
+    } catch (err) {
+      if (seq === this._searchSeq) this._error = this._message(err);
+    } finally {
+      if (seq === this._searchSeq) this._searching = false;
+    }
+  }
+
+  private _clear(): void {
+    this._searchSeq++;
+    this._query = "";
+    this._results = undefined;
+    this._searching = false;
+    this._error = "";
+  }
+
+  private async _loadImage(path?: string): Promise<void> {
+    if (!path || this._images[path] || !this.hass || !this._entryId) return;
+    try {
+      const url = `/api/aurral/image/${encodeURIComponent(this._entryId)}?path=${encodeURIComponent(path)}`;
+      const response = await this.hass.fetchWithAuth(url);
+      if (!response.ok) return;
+      const blob = await response.blob();
+      if (!blob.type.startsWith("image/")) return;
+      this._images = { ...this._images, [path]: URL.createObjectURL(blob) };
+    } catch {
+      // Artwork is optional.
+    }
+  }
+
+  private async _act(key: string, service: string, data: Record<string, unknown>): Promise<void> {
+    if (this._status[key] === "busy" || !this.hass) return;
+    this._status = { ...this._status, [key]: "busy" };
+    try {
+      if (this._entryId) data.config_entry_id = this._entryId;
+      await this.hass.callService(DOMAIN, service, data);
+      this._status = { ...this._status, [key]: "done" };
+      if (service !== "add_track") {
+        // Playing again is allowed. Only a library request stays marked as done.
+        window.setTimeout(() => {
+          const { [key]: _done, ...rest } = this._status;
+          this._status = rest;
+        }, 2500);
+      }
+    } catch (err) {
+      this._status = { ...this._status, [key]: "error" };
+      this._error = this._message(err);
+    }
+  }
+
+  private _art(item: { image_url?: string; image_path?: string }): TemplateResult {
+    const src = item.image_url ?? (item.image_path ? this._images[item.image_path] : undefined);
+    return src
+      ? html`<img class="thumb" src=${src} alt="" loading="lazy" referrerpolicy="no-referrer" />`
+      : html`<div class="thumb placeholder">${icon(ICON.note)}</div>`;
+  }
+
+  private _button(key: string, label: string, path: string, action: () => void, primary = false): TemplateResult {
+    const status = this._status[key];
+    return html`<button
+      class="action ${primary ? "primary" : ""} ${status ?? ""}"
+      title=${label}
+      aria-label=${label}
+      ?disabled=${status === "busy" || status === "done"}
+      @click=${action}
+    >
+      ${icon(status === "done" ? ICON.check : path)}
+    </button>`;
+  }
+
+  private _trackRow(track: TrackResult, index: number): TemplateResult {
+    const key = `t${index}`;
+    const canPlay = track.in_library && this._supports(FEATURE.PLAY_MEDIA);
+    const ids = { library_album_id: track.library_album_id, library_track_id: track.library_track_id };
+    return html`<li>
+      ${this._art(track)}
+      <div class="text">
+        <div class="primary-text">${track.title}</div>
+        <div class="secondary-text">${[track.artist, track.album].filter(Boolean).join(" · ")}</div>
+      </div>
+      ${track.in_library
+        ? canPlay
+          ? html`${this._button(`${key}q`, "Add to queue", ICON.queue, () =>
+              this._act(`${key}q`, "play_track", { ...ids, enqueue: "add" }),
+            )}
+            ${this._button(`${key}p`, "Play", ICON.play, () => this._act(`${key}p`, "play_track", { ...ids }), true)}`
+          : html`<span class="badge">In library</span>`
+        : this._button(
+            `${key}a`,
+            "Add to library",
+            ICON.plus,
+            () =>
+              this._act(`${key}a`, "add_track", {
+                artist: track.artist ?? "",
+                title: track.title,
+                ...(track.album ? { album: track.album } : {}),
+                ...(track.artist_mbid ? { artist_mbid: track.artist_mbid } : {}),
+                ...(track.album_mbid ? { album_mbid: track.album_mbid } : {}),
+                ...(track.track_mbid ? { track_mbid: track.track_mbid } : {}),
+              }),
+            true,
+          )}
+    </li>`;
+  }
+
+  private _albumRow(album: AlbumResult, index: number): TemplateResult {
+    const key = `a${index}`;
+    return html`<li>
+      ${this._art(album)}
+      <div class="text">
+        <div class="primary-text">${album.title}</div>
+        <div class="secondary-text">${["Album", album.artist].filter(Boolean).join(" · ")}</div>
+      </div>
+      ${this._button(
+        key,
+        "Play album",
+        ICON.play,
+        () => this._act(key, "play_album", { library_album_id: album.library_album_id }),
+        true,
+      )}
+    </li>`;
+  }
+
+  private _renderResults(): TemplateResult | typeof nothing {
+    if (!this._results) return nothing;
+    const tracks = this._results.tracks.filter((t) => t.in_library || t.artist);
+    const albums = this._supports(FEATURE.PLAY_MEDIA) ? this._results.albums.filter((a) => a.in_library) : [];
+    if (!tracks.length && !albums.length) return html`<div class="empty">No results</div>`;
+    return html`<ul class="results">
+      ${tracks.map((track, index) => this._trackRow(track, index))}
+      ${albums.map((album, index) => this._albumRow(album, index))}
+    </ul>`;
+  }
+
+  private _renderPlayer(stateObj: StateObj): TemplateResult {
+    const attrs = stateObj.attributes;
+    const title = typeof attrs.media_title === "string" ? attrs.media_title : "";
+    const sub = [attrs.media_artist, attrs.media_album_name].filter((v) => typeof v === "string" && v).join(" · ");
+    const picture = typeof attrs.entity_picture === "string" ? attrs.entity_picture : "";
+    const duration = Number(attrs.media_duration) || 0;
+    const position = currentPosition(stateObj, this._now);
+    const playing = stateObj.state === "playing";
+    const live = this._supports(FEATURE.PLAY) || this._supports(FEATURE.PAUSE);
+    const volume = Number(attrs.volume_level);
+    const idleText =
+      attrs.live_control === false
+        ? "Live control is off"
+        : typeof attrs.source === "string"
+          ? "Nothing playing"
+          : "No Aurral player open";
+    return html`<div class="now">
+        ${picture
+          ? html`<img class="cover" src=${picture} alt="" />`
+          : html`<div class="cover placeholder">${icon(ICON.note)}</div>`}
+        <div class="meta">
+          <div class="track">${title || idleText}</div>
+          <div class="sub">${title ? sub : typeof attrs.source === "string" ? attrs.source : ""}</div>
+          ${live
+            ? html`<div class="controls">
+                <button
+                  aria-label="Previous"
+                  ?disabled=${!this._supports(FEATURE.PREVIOUS)}
+                  @click=${() => this._player("media_previous_track")}
+                >
+                  ${icon(ICON.previous)}
+                </button>
+                <button
+                  class="main"
+                  aria-label=${playing ? "Pause" : "Play"}
+                  @click=${() => this._player(playing ? "media_pause" : "media_play")}
+                >
+                  ${icon(playing ? ICON.pause : ICON.play)}
+                </button>
+                <button
+                  aria-label="Next"
+                  ?disabled=${!this._supports(FEATURE.NEXT)}
+                  @click=${() => this._player("media_next_track")}
+                >
+                  ${icon(ICON.next)}
+                </button>
+              </div>`
+            : nothing}
+        </div>
+      </div>
+      ${title && duration > 0
+        ? html`<div class="progress-row">
+            <span>${formatTime(position)}</span>
+            <div
+              class="progress ${this._supports(FEATURE.SEEK) ? "seekable" : ""}"
+              role="slider"
+              aria-label="Position"
+              aria-valuemin="0"
+              aria-valuemax=${Math.round(duration)}
+              aria-valuenow=${Math.round(position)}
+              @click=${this._seek}
+            >
+              <div class="bar"><div class="fill" style="width:${(position / duration) * 100}%"></div></div>
+            </div>
+            <span>${formatTime(duration)}</span>
+          </div>`
+        : nothing}
+      ${this._config?.show_volume && this._supports(FEATURE.VOLUME_SET) && Number.isFinite(volume)
+        ? html`<label class="volume">
+            ${icon(ICON.volume)}
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.02"
+              aria-label="Volume"
+              .value=${String(volume)}
+              @change=${(event: Event) =>
+                this._player("volume_set", { volume_level: Number((event.target as HTMLInputElement).value) })}
+            />
+          </label>`
+        : nothing}`;
+  }
+
+  protected override render(): TemplateResult | typeof nothing {
+    if (!this._config || !this.hass) return nothing;
+    const stateObj = this._stateObj;
+    if (!stateObj) {
+      return html`<ha-card><div class="empty">Entity ${this._config.entity} was not found</div></ha-card>`;
+    }
+    return html`<ha-card .header=${this._config.title || undefined}>
+      <div class="content">
+        ${stateObj.state === "unavailable"
+          ? html`<div class="empty">Aurral is unavailable</div>`
+          : this._renderPlayer(stateObj)}
+        ${this._config.show_search
+          ? html`<form class="search" @submit=${this._search}>
+                <input
+                  type="search"
+                  enterkeyhint="search"
+                  autocomplete="off"
+                  placeholder="Search songs to play or add"
+                  aria-label="Search Aurral"
+                  maxlength="200"
+                  .value=${this._query}
+                  @input=${(event: Event) => (this._query = (event.target as HTMLInputElement).value)}
+                />
+                ${this._results || this._query
+                  ? html`<button type="button" aria-label="Clear" @click=${this._clear}>${icon(ICON.close)}</button>`
+                  : nothing}
+                <button type="submit" class="primary" aria-label="Search" ?disabled=${this._searching}>
+                  ${icon(ICON.search)}
+                </button>
+              </form>
+              ${this._searching ? html`<div class="empty">Searching…</div>` : this._renderResults()}`
+          : nothing}
+        ${this._error ? html`<div class="message" role="alert">${this._error}</div>` : nothing}
+      </div>
+    </ha-card>`;
+  }
+
+  static override styles = css`
+    :host {
+      --aurral-touch: 56px;
+    }
+    .content {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    svg {
+      width: 28px;
+      height: 28px;
+      fill: currentColor;
+      display: block;
+    }
+    button {
+      font: inherit;
+      color: var(--primary-text-color);
+      background: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
+      border: none;
+      border-radius: 50%;
+      width: var(--aurral-touch);
+      height: var(--aurral-touch);
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+    button:active {
+      transform: scale(0.94);
+    }
+    button:focus-visible,
+    input:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+    button[disabled] {
+      opacity: 0.4;
+      cursor: default;
+    }
+    button.primary,
+    button.main {
+      background: var(--primary-color);
+      color: var(--text-primary-color, #fff);
+    }
+    button.done {
+      background: var(--success-color, #43a047);
+      color: #fff;
+      opacity: 1;
+    }
+    button.error {
+      background: var(--error-color, #db4437);
+      color: #fff;
+    }
+    button.busy svg {
+      animation: pulse 1s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      50% {
+        opacity: 0.3;
+      }
+    }
+    .now {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+    }
+    .cover {
+      width: 128px;
+      height: 128px;
+      border-radius: 12px;
+      object-fit: cover;
+      flex: none;
+      background: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
+    }
+    .placeholder {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--secondary-text-color);
+    }
+    .cover.placeholder svg {
+      width: 56px;
+      height: 56px;
+    }
+    .meta {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .track {
+      font-size: 1.3em;
+      font-weight: 600;
+      line-height: 1.25;
+    }
+    .track,
+    .sub,
+    .primary-text,
+    .secondary-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .sub,
+    .secondary-text {
+      color: var(--secondary-text-color);
+    }
+    .controls {
+      display: flex;
+      gap: 12px;
+      margin-top: 8px;
+      align-items: center;
+    }
+    .controls .main {
+      width: 68px;
+      height: 68px;
+    }
+    .controls .main svg {
+      width: 36px;
+      height: 36px;
+    }
+    .progress-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-variant-numeric: tabular-nums;
+      color: var(--secondary-text-color);
+      font-size: 0.9em;
+    }
+    .progress {
+      flex: 1;
+      height: 32px;
+      display: flex;
+      align-items: center;
+    }
+    .progress.seekable {
+      cursor: pointer;
+    }
+    .bar {
+      width: 100%;
+      height: 6px;
+      border-radius: 3px;
+      background: var(--divider-color, rgba(127, 127, 127, 0.3));
+      overflow: hidden;
+    }
+    .fill {
+      height: 100%;
+      background: var(--primary-color);
+    }
+    .volume {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--secondary-text-color);
+    }
+    .volume input {
+      flex: 1;
+      height: 40px;
+      accent-color: var(--primary-color);
+    }
+    .search {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .search input {
+      flex: 1;
+      min-width: 0;
+      height: var(--aurral-touch);
+      box-sizing: border-box;
+      padding: 0 20px;
+      font: inherit;
+      font-size: 1.05em;
+      color: var(--primary-text-color);
+      background: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
+      border: none;
+      border-radius: 28px;
+    }
+    .results {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 420px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    li {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 64px;
+      padding: 4px 0;
+    }
+    .thumb {
+      width: 56px;
+      height: 56px;
+      border-radius: 8px;
+      object-fit: cover;
+      flex: none;
+      background: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
+    }
+    .text {
+      flex: 1;
+      min-width: 0;
+    }
+    .primary-text {
+      font-size: 1.05em;
+    }
+    .badge {
+      color: var(--secondary-text-color);
+      font-size: 0.85em;
+      white-space: nowrap;
+    }
+    .empty {
+      color: var(--secondary-text-color);
+      padding: 12px 0;
+      text-align: center;
+    }
+    .message {
+      color: var(--error-color, #db4437);
+    }
+    @media (max-width: 420px) {
+      .cover {
+        width: 88px;
+        height: 88px;
+      }
+    }
+  `;
+}
+
+declare global {
+  interface Window {
+    customCards?: Array<Record<string, unknown>>;
+  }
+}
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((card) => card.type === CARD_TYPE)) {
+  window.customCards.push({
+    type: CARD_TYPE,
+    name: "Aurral",
+    description: "Now playing, playback control, search, and add to library for Aurral.",
+    preview: false,
+    documentationURL: "https://github.com/cladkins/HA-Aurral",
+  });
+}

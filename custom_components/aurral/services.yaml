@@ -1,0 +1,100 @@
+search:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: aurral
+    query:
+      required: true
+      example: "Oliver Hazard"
+      selector:
+        text:
+    limit:
+      default: 8
+      selector:
+        number:
+          min: 1
+          max: 25
+          mode: box
+add_track:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: aurral
+    artist:
+      required: true
+      example: "Oliver Hazard"
+      selector:
+        text:
+    title:
+      required: true
+      example: "Dandelion"
+      selector:
+        text:
+    album:
+      selector:
+        text:
+    artist_mbid:
+      selector:
+        text:
+    album_mbid:
+      selector:
+        text:
+    track_mbid:
+      selector:
+        text:
+play_track:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: aurral
+    library_album_id:
+      required: true
+      selector:
+        number:
+          min: 1
+          mode: box
+    library_track_id:
+      required: true
+      selector:
+        number:
+          min: 1
+          mode: box
+    enqueue:
+      default: replace
+      selector:
+        select:
+          translation_key: enqueue
+          options:
+            - replace
+            - play
+            - next
+            - add
+play_album:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: aurral
+    library_album_id:
+      required: true
+      selector:
+        number:
+          min: 1
+          mode: box
+    shuffle:
+      default: false
+      selector:
+        boolean:
+    enqueue:
+      default: replace
+      selector:
+        select:
+          translation_key: enqueue
+          options:
+            - replace
+            - play
+            - next
+            - add

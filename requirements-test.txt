@@ -1,0 +1,4 @@
+# Test tooling for the Home Assistant integration. Not installed by Home Assistant.
+# pytest-homeassistant is published by the Home Assistant project and pins the
+# matching homeassistant release. It needs Python 3.14.
+pytest-homeassistant==2026.12.3
