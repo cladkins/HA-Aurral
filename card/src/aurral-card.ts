@@ -75,6 +75,8 @@ export interface AurralCardConfig {
   show_search?: boolean;
   show_volume?: boolean;
   show_devices?: boolean;
+  /** Device names to show as chips. Empty or missing shows every device. */
+  devices?: string[];
   /** Playback device this card sends music to when it starts playback. */
   default_device?: string;
   show_queue?: boolean;
@@ -214,6 +216,7 @@ export class AurralCard extends LitElement {
         { name: "show_search", default: true, selector: { boolean: {} } },
         { name: "show_volume", default: true, selector: { boolean: {} } },
         { name: "show_devices", default: true, selector: { boolean: {} } },
+        { name: "devices", selector: { select: { multiple: true, custom_value: true, options: [] } } },
         { name: "default_device", selector: { text: {} } },
         { name: "show_queue", default: true, selector: { boolean: {} } },
         { name: "show_library", default: true, selector: { boolean: {} } },
@@ -242,6 +245,7 @@ export class AurralCard extends LitElement {
           show_search: "Show the Search button",
           show_volume: "Show the volume slider",
           show_devices: "Show the playback device chips",
+          devices: "Devices to show (optional)",
           default_device: "Default playback device (optional)",
           show_queue: "Show the Queue button",
           show_library: "Show the Library button",
@@ -250,6 +254,8 @@ export class AurralCard extends LitElement {
         })[schema.name],
       computeHelper: (schema: { name: string }) =>
         ({
+          devices:
+            "Type a device name as its chip shows it, then press Enter. Add one entry per device. Leave empty to show every device.",
           default_device:
             "Music started from this card goes to this device. Type the name as the device chip shows it, for example Kitchen. Leave empty to keep the device in use.",
         })[schema.name],
@@ -337,15 +343,18 @@ export class AurralCard extends LitElement {
   private _renderDevices(stateObj: StateObj): TemplateResult | typeof nothing {
     if (!this._config?.show_devices) return nothing;
     const list = stateObj.attributes.source_list;
-    const devices = Array.isArray(list) ? list.filter((d): d is string => typeof d === "string") : [];
+    const offered = Array.isArray(list) ? list.filter((d): d is string => typeof d === "string") : [];
+    const devices = this._shownDevices(offered);
     const current = typeof stateObj.attributes.source === "string" ? stateObj.attributes.source : "";
-    if (!devices.length) {
+    if (!offered.length) {
       const hint =
         stateObj.attributes.live_control === true
           ? "Open Aurral on a device, or add speakers in the Aurral integration options"
           : "Add speakers in the Aurral integration options";
       return html`<div class="hint">${icon(ICON.speaker)}<span>${hint}</span></div>`;
     }
+    // Every offered device is hidden by this card's own list.
+    if (!devices.length) return nothing;
     const canPick = this._supports(FEATURE.SELECT_SOURCE);
     return html`<div class="chips" role="listbox" aria-label="Playback devices">
       ${devices.map(
@@ -480,6 +489,16 @@ export class AurralCard extends LitElement {
               : nothing}`
           : html`<div class="empty">The queue is empty</div>`
         : nothing}`;
+  }
+
+  /** The devices this card shows: all of them, or only the ones its config lists. */
+  private _shownDevices(offered: string[]): string[] {
+    const listed = this._config?.devices;
+    if (!Array.isArray(listed)) return offered;
+    const wanted = new Set(
+      listed.filter((name): name is string => typeof name === "string").map((name) => name.trim().toLowerCase()).filter(Boolean),
+    );
+    return wanted.size ? offered.filter((name) => wanted.has(name.trim().toLowerCase())) : offered;
   }
 
   /** The card's default device, when one is set and the player offers it. */
