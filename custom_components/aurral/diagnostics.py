@@ -7,10 +7,10 @@ from typing import Any
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_API_KEY, CONF_PASSWORD, CONF_URL
+from .const import CONF_ADMIN_API_KEY, CONF_API_KEY, CONF_PASSWORD, CONF_URL
 from .coordinator import AurralConfigEntry
 
-TO_REDACT = {CONF_API_KEY, CONF_PASSWORD, CONF_URL, "token", "unique_id", "title"}
+TO_REDACT = {CONF_ADMIN_API_KEY, CONF_API_KEY, CONF_PASSWORD, CONF_URL, "token", "unique_id", "title"}
 
 
 async def async_get_config_entry_diagnostics(
@@ -27,6 +27,10 @@ async def async_get_config_entry_diagnostics(
             "last_update_success": data.coordinator.last_update_success,
             "has_saved_queue": bool(snapshot and snapshot.queue),
             "active_downloads": snapshot.active_downloads if snapshot else None,
+        },
+        "playlists": {
+            "admin_key_configured": data.admin_client is not None,
+            "playlist_user_count": len(data.playlist_users),
         },
         "player_channel": {
             "enabled": player is not None,

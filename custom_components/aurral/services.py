@@ -25,14 +25,17 @@ from .const import (
     SERVICE_ADD_ALBUM,
     SERVICE_ADD_TRACK,
     SERVICE_BROWSE_ALBUMS,
+    SERVICE_BROWSE_PLAYLISTS,
     SERVICE_GET_QUEUE,
     SERVICE_PLAY_ALBUM,
+    SERVICE_PLAY_PLAYLIST,
     SERVICE_PLAY_TRACK,
     SERVICE_QUEUE_JUMP,
     SERVICE_QUEUE_REMOVE,
     SERVICE_SEARCH,
 )
-from . import queue as queue_ops
+from . import playlists as playlist_ops, queue as queue_ops
+from .playback import async_play_tracks
 from .coordinator import AurralConfigEntry, AurralData
 from .playback import album_media_id, async_play, track_media_id
 
@@ -65,6 +68,14 @@ PLAY_ALBUM_SCHEMA = vol.Schema(
 )
 
 
+PLAY_PLAYLIST_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Required("playlist_id"): vol.All(cv.string, vol.Length(min=1, max=128)),
+        vol.Optional("shuffle", default=False): cv.boolean,
+        _ENQUEUE: _ENQUEUE_VALUES,
+    }
+)
 ADD_ALBUM_SCHEMA = vol.Schema(
     {
         **_ENTRY,
@@ -304,6 +315,18 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     hass.services.async_register(DOMAIN, SERVICE_ADD_ALBUM, add_album, ADD_ALBUM_SCHEMA, SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, SERVICE_BROWSE_ALBUMS, browse_albums, BROWSE_ALBUMS_SCHEMA, SupportsResponse.ONLY)
+
+    async def browse_playlists(call: ServiceCall) -> ServiceResponse:
+        entry, data = _entry_data(hass, call)
+        return {"config_entry_id": entry.entry_id, "playlists": await playlist_ops.async_list(data)}
+
+    async def play_playlist(call: ServiceCall) -> None:
+        _, data = _entry_data(hass, call)
+        tracks = await playlist_ops.async_tracks(data, call.data["playlist_id"])
+        await async_play_tracks(data, tracks, enqueue=call.data["enqueue"], shuffle=call.data["shuffle"])
+
+    hass.services.async_register(DOMAIN, SERVICE_BROWSE_PLAYLISTS, browse_playlists, GET_QUEUE_SCHEMA, SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, SERVICE_PLAY_PLAYLIST, play_playlist, PLAY_PLAYLIST_SCHEMA)
 
     async def get_queue(call: ServiceCall) -> ServiceResponse:
         _, data = _entry_data(hass, call)

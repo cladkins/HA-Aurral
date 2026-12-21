@@ -216,7 +216,9 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
     def media_content_id(self) -> str | None:
         if (speaker := self._speaker) is not None:
             track = speaker.current
-            return track_media_id(track.album_id, track.track_id) if track else None
+            if track is None or track.album_id is None or track.track_id is None:
+                return None
+            return track_media_id(track.album_id, track.track_id)
         live = self._live
         track = live.track if live else None
         if track and track.album_id and track.library_track_id:

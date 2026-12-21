@@ -26,7 +26,9 @@ from .const import (
     CARD_FILENAME,
     CARD_URL_BASE,
     CONF_API_KEY,
+    CONF_ADMIN_API_KEY,
     CONF_PASSWORD,
+    CONF_PLAYLIST_USERS,
     CONF_SPEAKERS,
     CONF_STREAM_FORMAT,
     CONF_URL,
@@ -38,7 +40,7 @@ from .image_view import AurralImageView
 from .player import PlayerConnection
 from .services import async_register_services
 from .speakers import SpeakerSession
-from .stream_view import AurralStreamView
+from .stream_view import AurralJobStreamView, AurralStreamView
 
 PLATFORMS = [Platform.MEDIA_PLAYER, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -49,6 +51,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_register_services(hass)
     hass.http.register_view(AurralImageView())
     hass.http.register_view(AurralStreamView())
+    hass.http.register_view(AurralJobStreamView())
     card = Path(__file__).parent / "frontend" / CARD_FILENAME
     if card.is_file():
         integration = await async_get_integration(hass, DOMAIN)
@@ -105,6 +108,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: AurralConfigEntry) -> bo
             if isinstance(entity_id, str) and entity_id.startswith("media_player.")
         ),
     )
+
+    if admin_key := entry.options.get(CONF_ADMIN_API_KEY):
+        data.admin_client = AurralClient(session, entry.data[CONF_URL], admin_key, read_only=True)
+        data.playlist_users = tuple(
+            name.strip().lower()
+            for name in str(entry.options.get(CONF_PLAYLIST_USERS, "")).split(",")
+            if name.strip()
+        )
 
     # Bring back the playback device and modes chosen before the last restart.
     data.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")

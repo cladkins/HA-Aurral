@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING, Any
@@ -66,6 +66,12 @@ class AurralData:
     username: str
     speakers: SpeakerSession
     speaker_entities: tuple[str, ...] = ()
+    # A read-only client on the admin API key. It reads other users' playlists.
+    admin_client: AurralClient | None = None
+    playlist_users: tuple[str, ...] = ()
+    # Playlists and playlist tracks the admin key may serve, filled as they are listed.
+    admin_playlists: set[str] = field(default_factory=set)
+    job_access: dict[str, bool] = field(default_factory=dict)
     player: PlayerConnection | None = None
     store: Store[dict[str, Any]] | None = None
 

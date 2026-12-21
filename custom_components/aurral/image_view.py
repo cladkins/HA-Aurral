@@ -29,7 +29,18 @@ class AurralImageView(HomeAssistantView):
             return web.Response(status=404)
         try:
             path = validate_image_path(request.query.get("path"))
-            data, content_type = await entry.runtime_data.client.fetch_image(path)
+            runtime = entry.runtime_data
+            client = runtime.client
+            # Artwork of another user's playlist needs the admin key. Only playlists
+            # the integration has listed for the configured usernames qualify.
+            prefix = "/api/playlists/artwork/"
+            if (
+                path.startswith(prefix)
+                and runtime.admin_client is not None
+                and path[len(prefix) :].split("?")[0] in runtime.admin_playlists
+            ):
+                client = runtime.admin_client
+            data, content_type = await client.fetch_image(path)
         except InvalidInput:
             return web.Response(status=400)
         except AurralError:

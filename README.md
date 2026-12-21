@@ -132,16 +132,42 @@ The **Stream format** option sends the original file by default. Choose MP3 or F
 
 Speakers need to reach Home Assistant on your network. Home Assistant uses the local network address set under **Settings > System > Network**.
 
+### Play other people's playlists
+
+The card has a **Playlists** button. It always lists the playlists of the account Home Assistant uses, and any playlist another person has shared with that account inside Aurral.
+
+To also list the playlists of other Aurral users:
+
+1. Open the Aurral integration and choose **Configure**.
+2. Enter their Aurral usernames in **Playlist users**, separated by commas.
+3. Enter Aurral's **admin API key**, from **Settings > System > General** in Aurral.
+
+Why an admin key: Aurral shows a playlist only to its owner, the people it is shared with, and an admin. A username alone gives no access.
+
+What to know before you add the admin key:
+
+- **The admin key has full control of Aurral.** Home Assistant stores it unencrypted in its `.storage` folder, as it does for every integration setting. Anyone who can read that folder, or a Home Assistant backup, can control Aurral.
+- **The integration only reads with it.** It lists playlists, lists their tracks, fetches their artwork, and streams their audio. The code refuses to send anything but a read through the admin key, and the tests check this.
+- **Only the usernames you list are shown.** Playlists of other users stay hidden, and the stream relay refuses playlist tracks it has not listed for those users.
+- The safer route is sharing: each person adds the Home Assistant account to a playlist inside Aurral. That needs no admin key, and those playlists show up the same way.
+
+Playing them:
+
+- **On a Home Assistant speaker,** every track with a file plays.
+- **On an open Aurral player,** only tracks that are also in the library play. An Aurral player fetches audio as its own account, so it cannot read another user's playlist files. The card says to pick a speaker when nothing in the playlist qualifies.
+- Tracks Aurral has not downloaded are skipped.
+- Tracks that need the admin key are left out of Aurral's saved play queue, because that queue belongs to the Home Assistant account.
+
 ### What you get
 
 - **Media player.** Title, artist, album, artwork, position, and state of the Aurral player it follows, with play, pause, next, previous, seek, volume, mute, and shuffle. Pick which open Aurral player to follow with the source selector. The media browser lists library albums, and media search finds library tracks and albums.
 - **Sensors.** Active downloads and queue length.
-- **Actions.** `aurral.search`, `aurral.add_track`, `aurral.add_album`, `aurral.browse_albums`, `aurral.play_track`, `aurral.play_album`, `aurral.get_queue`, `aurral.queue_jump`, and `aurral.queue_remove`.
+- **Actions.** `aurral.search`, `aurral.add_track`, `aurral.add_album`, `aurral.browse_albums`, `aurral.browse_playlists`, `aurral.play_playlist`, `aurral.play_track`, `aurral.play_album`, `aurral.get_queue`, `aurral.queue_jump`, and `aurral.queue_remove`.
 - **Diagnostics.** Download them from the integration page. The address, API key, and password are redacted.
 
 ### Dashboard card
 
-The integration serves the card itself. No dashboard resource is needed. Edit a dashboard, choose **Add card**, and pick **Aurral**. The visual editor asks for the Aurral media player and lets you hide search, the volume slider, the device picker, the queue button, or the library button.
+The integration serves the card itself. No dashboard resource is needed. Edit a dashboard, choose **Add card**, and pick **Aurral**. The visual editor asks for the Aurral media player and lets you hide search, the volume slider, the device picker, the queue button, the library button, or the playlists button.
 
 ```yaml
 type: custom:aurral-card
