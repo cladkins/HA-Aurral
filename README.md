@@ -27,8 +27,11 @@ tools/       Helper scripts for plugin development.
 Run the tests with:
 
 ```sh
+node tests/check-plugins.mjs
 node tests/save-plays/run.mjs
 ```
+
+Every pull request runs these tests and a CodeQL security scan.
 
 ## License
 

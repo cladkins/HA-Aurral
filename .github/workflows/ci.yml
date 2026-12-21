@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The jobs only read the code. Nothing here can write to the repo.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22 is the oldest Node line with built-in SQLite. 26 is what Aurral 3.4 ships.
+        node: ["22", "26"]
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Check plugin syntax
+        run: |
+          for file in plugins/*/index.js; do
+            echo "node --check $file"
+            node --check "$file"
+          done
+
+      - name: Check plugin manifests and exports
+        run: node tests/check-plugins.mjs
+
+      - name: Run plugin tests
+        run: |
+          for file in tests/*/run.mjs; do
+            echo "node $file"
+            node "$file"
+          done
+
+      - name: Check helper scripts compile
+        run: python3 -m py_compile tools/*.py
