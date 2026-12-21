@@ -9,12 +9,49 @@ This is a community project. It is not part of Aurral or Home Assistant.
 | Part | Status | What it is |
 | --- | --- | --- |
 | [Save plays](plugins/save-plays/) | Available | An Aurral plugin that saves every song people play to your Library, including songs played on Home Assistant speakers, and can seed the Library from each user's Spotify import. |
+| [Spotify playlist batch import](#import-all-your-spotify-playlists) | Available | A script that imports many Spotify playlists into Aurral in one run. Aurral's web app imports one per pass. |
 | [Home Assistant integration](#home-assistant-integration) | Phase 1 | A media player, sensors, and actions for one Aurral account. |
 | [Dashboard card](#dashboard-card) | Phase 1 | Now playing, playback control, search, add to library, and play. Sized for wall tablets. |
 
 ## Install the Aurral plugin
 
 In Aurral, open **Settings > Plugins**, paste `https://github.com/cladkins/HA-Aurral`, and choose **Save plays**. The plugin's [README](plugins/save-plays/README.md) covers settings and what to know before you turn it on.
+
+## Import all your Spotify playlists
+
+`tools/import_spotify_playlists.py` lists the playlists on your connected Spotify account and asks Aurral to import each one you pick. It needs Python 3.9 or newer and nothing else.
+
+1. In Aurral, connect Spotify once: open **Import playlist**, choose **Spotify**, and press **Connect Spotify**.
+2. Copy your own API key from **Settings > Profile > Security & access**. The admin API key does not work, because the Spotify connection belongs to a user account.
+3. Set the address and key, then look at what a run would do:
+
+```sh
+export AURRAL_URL=http://aurral.local:3001
+export AURRAL_API_KEY=your-key
+tools/import_spotify_playlists.py
+```
+
+Nothing is imported until you add `--run`:
+
+```sh
+tools/import_spotify_playlists.py --run                   # everything listed as "import"
+tools/import_spotify_playlists.py --only "Road*" --run    # by name, * and ? are wildcards
+tools/import_spotify_playlists.py --skip "Daily*" --run
+tools/import_spotify_playlists.py --liked --run           # include Liked Songs
+```
+
+What to know:
+
+- Each import queues one download per missing track. The script waits 30 seconds between playlists so your download sources are not flooded. Change it with `--pause`, and cap a run with `--limit`.
+- Playlists sync with Spotify every 24 hours. Change it with `--sync-hours`, or use `--sync-hours 0` to import once.
+- Liked Songs and empty playlists are left out unless you add `--liked` or `--empty`.
+- Running again is safe. The script records each import in `spotify-playlists.results.jsonl` and skips what is already there. The file holds your playlist names and is git-ignored.
+- If the list fails with `Spotify returned X of Y playlist items`, Spotify handed Aurral an empty page part way through your library and Aurral 3.4.1 stopped there. Put the playlists you want in a text file, one per line as a Spotify link or ID followed by a name, and run with `--from-file mine.txt`. Followed playlists go in the same file and imported fine in testing.
+- Aurral gives Spotify 15 seconds per request. An import that times out is tried twice more, 10 seconds apart, before the script reports it as failed.
+- The key is sent in a header to `AURRAL_URL` only. Over plain `http://` anyone on the same network can read it, so use the script on a network you trust.
+- Built against Aurral 3.4.1. The routes it uses serve Aurral's web app, so an Aurral update can break it.
+
+Run the script with `--help`, or read the top of the file, for every option.
 
 ## Home Assistant integration
 
@@ -91,7 +128,7 @@ custom_components/aurral/   The Home Assistant integration. HACS installs this f
 card/                       TypeScript source of the dashboard card. Builds to custom_components/aurral/frontend/.
 plugins/                    Aurral plugins. Each folder is one plugin and holds everything it needs.
 tests/                      Tests that run without an Aurral or Home Assistant server.
-tools/                      Helper scripts for plugin development.
+tools/                      Helper scripts: the Spotify playlist batch import, and scripts for plugin development.
 ```
 
 Run the tests with:
@@ -99,6 +136,7 @@ Run the tests with:
 ```sh
 node tests/check-plugins.mjs
 node tests/save-plays/run.mjs
+python3 tests/import-spotify-playlists/run.py
 ```
 
 The integration tests need Python 3.14:
