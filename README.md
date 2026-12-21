@@ -139,8 +139,11 @@ The card has a **Playlists** button. It always lists the playlists of the accoun
 To also list the playlists of other Aurral users:
 
 1. Open the Aurral integration and choose **Configure**.
-2. Enter their Aurral usernames in **Playlist users**, separated by commas.
-3. Enter Aurral's **admin API key**, from **Settings > System > General** in Aurral.
+2. Open the **Playlists from other users** section.
+3. In **Aurral usernames**, type one username and press Enter. Repeat for each person. Use the name each person signs in to Aurral with.
+4. Enter Aurral's **admin API key**, from **Settings > System > General** in Aurral.
+
+The **Playlists** sensor shows how many playlists the card can play. Its attributes count them per owner and list any username that has no playlists, which is the quickest way to spot a typo.
 
 Why an admin key: Aurral shows a playlist only to its owner, the people it is shared with, and an admin. A username alone gives no access.
 
@@ -161,7 +164,7 @@ Playing them:
 ### What you get
 
 - **Media player.** Title, artist, album, artwork, position, and state of the Aurral player it follows, with play, pause, next, previous, seek, volume, mute, and shuffle. Pick which open Aurral player to follow with the source selector. The media browser lists library albums, and media search finds library tracks and albums.
-- **Sensors.** Active downloads and queue length.
+- **Sensors.** Active downloads, queue length, and playlists.
 - **Actions.** `aurral.search`, `aurral.add_track`, `aurral.add_album`, `aurral.browse_albums`, `aurral.browse_playlists`, `aurral.play_playlist`, `aurral.play_track`, `aurral.play_album`, `aurral.get_queue`, `aurral.queue_jump`, and `aurral.queue_remove`.
 - **Diagnostics.** Download them from the integration page. The address, API key, and password are redacted.
 

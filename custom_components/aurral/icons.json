@@ -6,6 +6,9 @@
       },
       "queue_length": {
         "default": "mdi:playlist-music"
+      },
+      "playlists": {
+        "default": "mdi:playlist-music"
       }
     }
   },

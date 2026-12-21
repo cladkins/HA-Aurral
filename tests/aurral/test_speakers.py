@@ -292,7 +292,10 @@ async def test_mp3_format_option_and_options_flow(hass: HomeAssistant, aurral: F
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM and result["step_id"] == "init"
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"speakers": [SPEAKER], "stream_format": "mp3"})
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {"speakers_section": {"speakers": [SPEAKER], "stream_format": "mp3"}, "playlists_section": {}},
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED and entry.options == {"speakers": [SPEAKER], "stream_format": "mp3"}

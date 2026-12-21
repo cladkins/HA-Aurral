@@ -14,6 +14,7 @@ from homeassistant.config_entries import (
     OptionsFlowWithReload,
 )
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     EntitySelector,
@@ -46,6 +47,21 @@ from .const import (
     DEFAULT_STREAM_FORMAT,
     DOMAIN,
 )
+
+SECTION_SPEAKERS = "speakers_section"
+SECTION_PLAYLISTS = "playlists_section"
+
+
+def parse_usernames(value: Any) -> list[str]:
+    """Usernames from a list, or from text split on commas. Lowercase, no repeats."""
+    if isinstance(value, str):
+        parts = value.split(",")
+    elif isinstance(value, (list, tuple)):
+        parts = [piece for item in value for piece in str(item).split(",")]
+    else:
+        parts = []
+    return list(dict.fromkeys(name.strip().lower() for name in parts if name.strip()))
+
 
 _URL = TextSelector(TextSelectorConfig(type=TextSelectorType.URL))
 _SECRET = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
@@ -218,13 +234,23 @@ class AurralOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
+        current = self.config_entry.options
+        suggested: dict[str, Any] = {
+            SECTION_SPEAKERS: {
+                CONF_SPEAKERS: current.get(CONF_SPEAKERS, []),
+                CONF_STREAM_FORMAT: current.get(CONF_STREAM_FORMAT, DEFAULT_STREAM_FORMAT),
+            },
+            SECTION_PLAYLISTS: {
+                CONF_PLAYLIST_USERS: parse_usernames(current.get(CONF_PLAYLIST_USERS)),
+                CONF_ADMIN_API_KEY: current.get(CONF_ADMIN_API_KEY, ""),
+            },
+        }
         if user_input is not None:
-            admin_key = str(user_input.get(CONF_ADMIN_API_KEY) or "").strip()
-            names = [
-                name.strip().lower()
-                for name in str(user_input.get(CONF_PLAYLIST_USERS) or "").split(",")
-                if name.strip()
-            ]
+            suggested = user_input
+            speakers = user_input.get(SECTION_SPEAKERS, {})
+            playlists = user_input.get(SECTION_PLAYLISTS, {})
+            admin_key = str(playlists.get(CONF_ADMIN_API_KEY) or "").strip()
+            names = parse_usernames(playlists.get(CONF_PLAYLIST_USERS))
             if any(len(name) > 64 or not name.isprintable() for name in names) or len(names) > 50:
                 errors[CONF_PLAYLIST_USERS] = "invalid_usernames"
             elif names and not admin_key:
@@ -233,35 +259,49 @@ class AurralOptionsFlow(OptionsFlowWithReload):
                 errors[CONF_ADMIN_API_KEY if error != "cannot_connect" else "base"] = error
             if not errors:
                 data: dict[str, Any] = {
-                    CONF_SPEAKERS: list(user_input.get(CONF_SPEAKERS, [])),
-                    CONF_STREAM_FORMAT: user_input.get(CONF_STREAM_FORMAT, DEFAULT_STREAM_FORMAT),
+                    CONF_SPEAKERS: list(speakers.get(CONF_SPEAKERS, [])),
+                    CONF_STREAM_FORMAT: speakers.get(CONF_STREAM_FORMAT, DEFAULT_STREAM_FORMAT),
                 }
                 if admin_key:
                     data[CONF_ADMIN_API_KEY] = admin_key
-                    data[CONF_PLAYLIST_USERS] = ", ".join(dict.fromkeys(names))
+                    data[CONF_PLAYLIST_USERS] = names
                 return self.async_create_entry(data=data)
         schema = vol.Schema(
             {
-                vol.Optional(CONF_PLAYLIST_USERS): TextSelector(
-                    TextSelectorConfig(type=TextSelectorType.TEXT)
+                vol.Required(SECTION_SPEAKERS): section(
+                    vol.Schema(
+                        {
+                            vol.Optional(CONF_SPEAKERS, default=[]): EntitySelector(
+                                EntitySelectorConfig(domain="media_player", multiple=True)
+                            ),
+                            vol.Required(
+                                CONF_STREAM_FORMAT, default=DEFAULT_STREAM_FORMAT
+                            ): SelectSelector(
+                                SelectSelectorConfig(
+                                    options=list(STREAM_FORMATS),
+                                    mode=SelectSelectorMode.DROPDOWN,
+                                    translation_key=CONF_STREAM_FORMAT,
+                                )
+                            ),
+                        }
+                    ),
+                    {"collapsed": False},
                 ),
-                vol.Optional(CONF_ADMIN_API_KEY): _SECRET,
-                vol.Optional(CONF_SPEAKERS, default=[]): EntitySelector(
-                    EntitySelectorConfig(domain="media_player", multiple=True)
-                ),
-                vol.Required(CONF_STREAM_FORMAT, default=DEFAULT_STREAM_FORMAT): SelectSelector(
-                    SelectSelectorConfig(
-                        options=list(STREAM_FORMATS),
-                        mode=SelectSelectorMode.DROPDOWN,
-                        translation_key=CONF_STREAM_FORMAT,
-                    )
+                vol.Required(SECTION_PLAYLISTS): section(
+                    vol.Schema(
+                        {
+                            vol.Optional(CONF_PLAYLIST_USERS, default=[]): TextSelector(
+                                TextSelectorConfig(type=TextSelectorType.TEXT, multiple=True)
+                            ),
+                            vol.Optional(CONF_ADMIN_API_KEY): _SECRET,
+                        }
+                    ),
+                    {"collapsed": False},
                 ),
             }
         )
         return self.async_show_form(
             step_id="init",
-            data_schema=self.add_suggested_values_to_schema(
-                schema, user_input or self.config_entry.options
-            ),
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
             errors=errors,
         )

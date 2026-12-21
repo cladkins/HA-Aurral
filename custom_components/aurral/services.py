@@ -318,7 +318,10 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def browse_playlists(call: ServiceCall) -> ServiceResponse:
         entry, data = _entry_data(hass, call)
-        return {"config_entry_id": entry.entry_id, "playlists": await playlist_ops.async_list(data)}
+        rows = await playlist_ops.async_list(data)
+        data.coordinator.playlists = rows
+        data.coordinator.async_update_listeners()
+        return {"config_entry_id": entry.entry_id, "playlists": rows}
 
     async def play_playlist(call: ServiceCall) -> None:
         _, data = _entry_data(hass, call)
