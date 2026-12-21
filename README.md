@@ -46,10 +46,46 @@ What to know:
 - Playlists sync with Spotify every 24 hours. Change it with `--sync-hours`, or use `--sync-hours 0` to import once.
 - Liked Songs and empty playlists are left out unless you add `--liked` or `--empty`.
 - Running again is safe. The script records each import in `spotify-playlists.results.jsonl` and skips what is already there. The file holds your playlist names and is git-ignored.
-- If the list fails with `Spotify returned X of Y playlist items`, Spotify handed Aurral an empty page part way through your library and Aurral 3.4.1 stopped there. Put the playlists you want in a text file, one per line as a Spotify link or ID followed by a name, and run with `--from-file mine.txt`. Followed playlists go in the same file and imported fine in testing.
+- If the list fails with `Spotify returned X of Y playlist items`, Spotify handed Aurral an empty page part way through your library and Aurral 3.4.1 stopped there. Put the playlists you want in a text file and run with `--from-file`. [Playlists you follow](#playlists-you-follow) shows the file format.
 - Aurral gives Spotify 15 seconds per request. An import that times out is tried twice more, 10 seconds apart, before the script reports it as failed.
 - The key is sent in a header to `AURRAL_URL` only. Over plain `http://` anyone on the same network can read it, so use the script on a network you trust.
 - Built against Aurral 3.4.1. The routes it uses serve Aurral's web app, so an Aurral update can break it.
+
+### Playlists you follow
+
+Playlists you follow import the same way as your own, and they sync the same way afterwards.
+
+When the list works, followed playlists show up in it next to your own. Pick them with `--only`, or leave them out with `--skip`.
+
+When the list fails, or a followed playlist is missing from it, name the playlists in a text file:
+
+1. In Spotify, right-click the playlist, choose **Share**, then **Copy link to playlist**.
+2. Paste the link on its own line in a text file. Add a space, then the name the playlist should have in Aurral.
+3. Repeat for each playlist. A bare playlist ID or a `spotify:playlist:` address works in place of the link.
+
+```
+# followed.txt. Lines that start with # are ignored.
+https://open.spotify.com/playlist/3cEYpjA9oz9GiPac4AsH4n Road Trip
+spotify:playlist:5ABHKGoOzxkaa28ttQV9sE Gym Mix
+1h0CEZCm6IbFTbxThn6Xcs Dinner Party
+```
+
+4. Look at what a run would do, then import a few as a test before the rest:
+
+```sh
+tools/import_spotify_playlists.py --from-file followed.txt
+tools/import_spotify_playlists.py --from-file followed.txt --run --limit 3
+tools/import_spotify_playlists.py --from-file followed.txt --run
+```
+
+What to know about followed playlists:
+
+- Playlists owned by other people imported in testing against Aurral 3.4.1.
+- Playlists made by Spotify, such as Daily Mix, Discover Weekly, This Is, and radio playlists, are untested. Spotify's documentation says apps read only playlists you own or co-edit, so Spotify may refuse some.
+- A playlist Spotify refuses is reported as failed, and the run moves on to the next one. To bring that playlist in, copy its songs into a playlist of your own in Spotify and import the copy. The copy does not follow later changes to the original.
+- Give every line its own name. Two playlists with one name are hard to tell apart in Aurral.
+- Followed playlists tend to be long, and each import queues one download per missing track. Use `--limit` to import in batches.
+- `--only`, `--skip`, `--limit`, and the results file work with `--from-file` too. Track counts show as `?`, because the script does not ask Spotify for them.
 
 Run the script with `--help`, or read the top of the file, for every option.
 
