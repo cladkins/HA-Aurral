@@ -1,0 +1,12 @@
+# Aurral developer token for the plugin MCP server. Never commit this.
+.token
+*.token
+
+# Song lists and results from one-time imports hold personal listening history.
+import/
+*.results.jsonl
+
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store

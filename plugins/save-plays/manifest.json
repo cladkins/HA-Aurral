@@ -1,0 +1,94 @@
+{
+  "id": "save-plays",
+  "name": "Save plays",
+  "version": "1.2.2",
+  "api": 1,
+  "description": "Saves every song someone plays to the Library folder. Switches also save songs played on Music Assistant speakers through Home Assistant, and fill the Library from each user's imported Spotify data.",
+  "repository": "https://github.com/cladkins/HA-Aurral",
+  "uses": [
+    "Your plays",
+    "Aurral's API, to request tracks and add artists",
+    "Aurral's database, read-only, for Spotify imports",
+    "Home Assistant, for songs played on your speakers"
+  ],
+  "settings": [
+    {
+      "key": "ignoreUsers",
+      "label": "Users to skip",
+      "type": "text",
+      "required": false,
+      "placeholder": "guest, kiosk",
+      "help": "Usernames whose plays and Spotify imports are never saved, separated by commas. Leave blank to include everyone."
+    },
+    {
+      "key": "spotifyHistory",
+      "label": "Download from Spotify imports",
+      "type": "boolean",
+      "required": false,
+      "help": "Adds the artists each user played in their imported Spotify data to the Library and downloads each artist's top tracks. Checks every 15 minutes, so a new user's import is picked up without any action."
+    },
+    {
+      "key": "spotifyDays",
+      "label": "Days of Spotify listening",
+      "type": "number",
+      "required": false,
+      "placeholder": "30",
+      "help": "How far back to go, counted from the newest play in each user's import. Leave empty for 30."
+    },
+    {
+      "key": "spotifyTopTracks",
+      "label": "Top tracks per artist",
+      "type": "number",
+      "required": false,
+      "placeholder": "10",
+      "help": "How many of each artist's top tracks to download, from 1 to 50. Leave empty for 10."
+    },
+    {
+      "key": "haHistory",
+      "label": "Save songs played through Home Assistant",
+      "type": "boolean",
+      "required": false,
+      "help": "Reads Home Assistant's history for your Music Assistant players every 15 minutes and saves each song that played for 30 seconds or more. The first run goes back 10 days."
+    },
+    {
+      "key": "haUrl",
+      "label": "Home Assistant URL",
+      "type": "text",
+      "required": false,
+      "placeholder": "http://192.168.1.10:8123",
+      "help": "The address Aurral's server uses to reach Home Assistant."
+    },
+    {
+      "key": "haToken",
+      "label": "Home Assistant token",
+      "type": "password",
+      "required": false,
+      "help": "A long-lived access token from a Home Assistant profile, under Security. A token from a non-admin user is enough."
+    },
+    {
+      "key": "haPlayers",
+      "label": "Players to watch",
+      "type": "text",
+      "required": false,
+      "placeholder": "media_player.kitchen, media_player.office",
+      "help": "Entity IDs separated by commas. Leave blank to watch every Music Assistant player. Video apps such as YouTube are skipped."
+    },
+    {
+      "key": "dryRun",
+      "label": "Dry run",
+      "type": "boolean",
+      "required": false,
+      "help": "Logs what the plugin would save, under plugin:save-plays in Aurral's log, without requesting anything."
+    }
+  ],
+  "test": true,
+  "actions": [],
+  "events": [
+    "track.played"
+  ],
+  "downloadSource": null,
+  "importList": null,
+  "radio": false,
+  "schedule": "15m",
+  "apiAccess": true
+}

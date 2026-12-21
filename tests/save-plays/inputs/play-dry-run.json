@@ -1,0 +1,21 @@
+{
+  "settings": {
+    "dryRun": true
+  },
+  "user": {
+    "id": 1,
+    "username": "alex"
+  },
+  "track": {
+    "id": "x-1",
+    "title": "Plugin Test Song",
+    "artist": "Plugin Test Artist",
+    "album": null,
+    "durationMs": null,
+    "artistMbid": null,
+    "albumMbid": null,
+    "trackMbid": null
+  },
+  "playedAt": 1797819000000,
+  "source": "native-player"
+}

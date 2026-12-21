@@ -1,0 +1,21 @@
+{
+  "settings": {
+    "ignoreUsers": "Guest, Kiosk "
+  },
+  "user": {
+    "id": 7,
+    "username": "kiosk"
+  },
+  "track": {
+    "id": "12",
+    "title": "Legs",
+    "artist": "ZZ Top",
+    "album": "Eliminator",
+    "durationMs": 273949,
+    "artistMbid": null,
+    "albumMbid": null,
+    "trackMbid": null
+  },
+  "playedAt": 1797819000000,
+  "source": "subsonic"
+}
