@@ -47,12 +47,14 @@ To change the server or the account later, open the integration and choose **Rec
 
 ### Dashboard card
 
-The integration serves the card itself. No dashboard resource is needed. Edit a dashboard, choose **Add card**, and pick **Aurral**. The visual editor asks for the Aurral media player and lets you hide search or the volume slider.
+The integration serves the card itself. No dashboard resource is needed. Edit a dashboard, choose **Add card**, and pick **Aurral**. The visual editor asks for the Aurral media player and lets you hide search, the volume slider, or the device picker.
 
 ```yaml
 type: custom:aurral-card
 entity: media_player.aurral_homeassistant
 ```
+
+The card shows which Aurral player it controls. With more than one Aurral player open on the account, tap the device name to pick another. Play, pause, volume, and anything you start from search then go to that player.
 
 Search results that are in the library get Play and Add to queue buttons. Other songs get an Add to library button, which asks Aurral to download the track.
 

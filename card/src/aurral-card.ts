@@ -11,6 +11,7 @@ const FEATURE = {
   PREVIOUS: 16,
   NEXT: 32,
   PLAY_MEDIA: 512,
+  SELECT_SOURCE: 2048,
   PLAY: 16384,
 } as const;
 
@@ -27,6 +28,8 @@ const ICON = {
   close:
     "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
   note: "M12,3V12.26C11.5,12.09 11,12 10.5,12C8,12 6,14 6,16.5C6,19 8,21 10.5,21C13,21 15,19 15,16.5V6H19V3H12Z",
+  speaker:
+    "M12,12A3,3 0 0,0 9,15A3,3 0 0,0 12,18A3,3 0 0,0 15,15A3,3 0 0,0 12,12M12,20A5,5 0 0,1 7,15A5,5 0 0,1 12,10A5,5 0 0,1 17,15A5,5 0 0,1 12,20M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8C10.89,8 10,7.1 10,6C10,4.89 10.89,4 12,4M17,2H7C5.89,2 5,2.89 5,4V20A2,2 0 0,0 7,22H17A2,2 0 0,0 19,20V4C19,2.89 18.1,2 17,2Z",
   volume:
     "M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z",
 } as const;
@@ -50,6 +53,7 @@ export interface AurralCardConfig {
   title?: string;
   show_search?: boolean;
   show_volume?: boolean;
+  show_devices?: boolean;
 }
 
 interface TrackResult {
@@ -114,6 +118,7 @@ export class AurralCard extends LitElement {
   @state() private _error = "";
   @state() private _status: Record<string, RowStatus> = {};
   @state() private _images: Record<string, string> = {};
+  @state() private _devicesOpen = false;
   private _timer?: number;
   private _searchSeq = 0;
 
@@ -128,6 +133,7 @@ export class AurralCard extends LitElement {
         { name: "title", selector: { text: {} } },
         { name: "show_search", default: true, selector: { boolean: {} } },
         { name: "show_volume", default: true, selector: { boolean: {} } },
+        { name: "show_devices", default: true, selector: { boolean: {} } },
       ],
       computeLabel: (schema: { name: string }) =>
         ({
@@ -135,6 +141,7 @@ export class AurralCard extends LitElement {
           title: "Title (optional)",
           show_search: "Show search and add to library",
           show_volume: "Show volume slider",
+          show_devices: "Show the playback device picker",
         })[schema.name],
     };
   }
@@ -143,14 +150,14 @@ export class AurralCard extends LitElement {
     const entity = Object.keys(hass.states).find(
       (id) => id.startsWith("media_player.") && hass.entities?.[id]?.platform === DOMAIN,
     );
-    return { entity: entity ?? "", show_search: true, show_volume: true };
+    return { entity: entity ?? "", show_search: true, show_volume: true, show_devices: true };
   }
 
   setConfig(config: AurralCardConfig): void {
     if (!config || typeof config.entity !== "string" || !config.entity.startsWith("media_player.")) {
       throw new Error("Pick the Aurral media player entity");
     }
-    this._config = { show_search: true, show_volume: true, ...config };
+    this._config = { show_search: true, show_volume: true, show_devices: true, ...config };
   }
 
   getCardSize(): number {
@@ -209,6 +216,52 @@ export class AurralCard extends LitElement {
     const rect = bar.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
     void this._player("media_seek", { seek_position: Math.round(ratio * duration) });
+  }
+
+  private _renderDevices(stateObj: StateObj): TemplateResult | typeof nothing {
+    if (!this._config?.show_devices || stateObj.attributes.live_control !== true) return nothing;
+    const list = stateObj.attributes.source_list;
+    const devices = Array.isArray(list) ? list.filter((d): d is string => typeof d === "string") : [];
+    const current = typeof stateObj.attributes.source === "string" ? stateObj.attributes.source : "";
+    if (!devices.length) {
+      return html`<div class="device-row"><span class="device none">${icon(ICON.speaker)} Open Aurral on a device to play</span></div>`;
+    }
+    const canPick = this._supports(FEATURE.SELECT_SOURCE) && devices.length > 1;
+    return html`<div class="device-row">
+        <button
+          class="device"
+          aria-label="Playback device"
+          aria-expanded=${this._devicesOpen ? "true" : "false"}
+          ?disabled=${!canPick}
+          @click=${() => (this._devicesOpen = !this._devicesOpen)}
+        >
+          ${icon(ICON.speaker)}
+          <span>${current || "Pick a device"}</span>
+        </button>
+      </div>
+      ${this._devicesOpen && canPick
+        ? html`<ul class="devices" role="listbox" aria-label="Playback devices">
+            ${devices.map(
+              (name) =>
+                html`<li>
+                  <button
+                    class="device-option ${name === current ? "selected" : ""}"
+                    role="option"
+                    aria-selected=${name === current ? "true" : "false"}
+                    @click=${() => this._selectDevice(name)}
+                  >
+                    ${icon(name === current ? ICON.check : ICON.speaker)}
+                    <span>${name}</span>
+                  </button>
+                </li>`,
+            )}
+          </ul>`
+        : nothing}`;
+  }
+
+  private async _selectDevice(name: string): Promise<void> {
+    this._devicesOpen = false;
+    await this._player("select_source", { source: name });
   }
 
   private async _search(event?: Event): Promise<void> {
@@ -387,7 +440,7 @@ export class AurralCard extends LitElement {
           : html`<div class="cover placeholder">${icon(ICON.note)}</div>`}
         <div class="meta">
           <div class="track">${title || idleText}</div>
-          <div class="sub">${title ? sub : typeof attrs.source === "string" ? attrs.source : ""}</div>
+          <div class="sub">${title ? sub : ""}</div>
           ${live
             ? html`<div class="controls">
                 <button
@@ -432,6 +485,7 @@ export class AurralCard extends LitElement {
             <span>${formatTime(duration)}</span>
           </div>`
         : nothing}
+      ${this._renderDevices(stateObj)}
       ${this._config?.show_volume && this._supports(FEATURE.VOLUME_SET) && Number.isFinite(volume)
         ? html`<label class="volume">
             ${icon(ICON.volume)}
@@ -651,6 +705,64 @@ export class AurralCard extends LitElement {
       flex: 1;
       height: 40px;
       accent-color: var(--primary-color);
+    }
+    .device-row {
+      display: flex;
+    }
+    .device,
+    .device-option {
+      width: auto;
+      max-width: 100%;
+      height: var(--aurral-touch);
+      border-radius: 28px;
+      padding: 0 18px 0 14px;
+      gap: 10px;
+      justify-content: flex-start;
+    }
+    .device svg,
+    .device-option svg {
+      width: 22px;
+      height: 22px;
+      flex: none;
+    }
+    .device span,
+    .device-option span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .device[disabled] {
+      opacity: 1;
+      background: none;
+      padding-left: 0;
+      color: var(--secondary-text-color);
+    }
+    .device.none {
+      display: inline-flex;
+      align-items: center;
+      background: none;
+      padding-left: 0;
+      color: var(--secondary-text-color);
+    }
+    .devices {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .devices li {
+      min-height: 0;
+      padding: 0;
+    }
+    .device-option {
+      width: 100%;
+      height: var(--aurral-touch);
+      border-radius: 14px;
+    }
+    .device-option.selected {
+      color: var(--primary-color);
     }
     .search {
       display: flex;
