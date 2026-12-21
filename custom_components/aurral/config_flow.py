@@ -26,6 +26,22 @@ from .const import CONF_API_KEY, CONF_PASSWORD, CONF_URL, CONF_USERNAME, DOMAIN
 
 _URL = TextSelector(TextSelectorConfig(type=TextSelectorType.URL))
 _SECRET = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+_PASSWORD = TextSelector(
+    TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="current-password")
+)
+_USERNAME = TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT, autocomplete="username"))
+
+
+def _account_fields(defaults: Mapping[str, Any] | None = None) -> dict[Any, Any]:
+    """API key, plus the optional sign-in for live playback control."""
+    username = (defaults or {}).get(CONF_USERNAME)
+    return {
+        vol.Required(CONF_API_KEY): _SECRET,
+        vol.Optional(
+            CONF_USERNAME, **({"description": {"suggested_value": username}} if username else {})
+        ): _USERNAME,
+        vol.Optional(CONF_PASSWORD): _PASSWORD,
+    }
 
 
 def _schema(defaults: Mapping[str, Any] | None = None) -> vol.Schema:
@@ -33,8 +49,7 @@ def _schema(defaults: Mapping[str, Any] | None = None) -> vol.Schema:
     return vol.Schema(
         {
             vol.Required(CONF_URL, **({"default": url} if url else {})): _URL,
-            vol.Required(CONF_API_KEY): _SECRET,
-            vol.Optional(CONF_PASSWORD): _SECRET,
+            **_account_fields(defaults),
         }
     )
 
@@ -49,6 +64,7 @@ class AurralConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         api_key = str(user_input.get(CONF_API_KEY, "")).strip()
         password = str(user_input.get(CONF_PASSWORD) or "")
+        entered_username = str(user_input.get(CONF_USERNAME) or "").strip()
         try:
             client = AurralClient(
                 async_get_clientsession(self.hass), str(user_input.get(CONF_URL, "")), api_key
@@ -63,6 +79,14 @@ class AurralConfigFlow(ConfigFlow, domain=DOMAIN):
             user_id = user.get("id")
             if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id < 1:
                 errors[CONF_API_KEY] = "admin_key"
+            elif entered_username and entered_username.lower() != username.lower():
+                # Aurral ties the play queue and the live player to one account,
+                # so the sign-in must be for the account the API key belongs to.
+                errors[CONF_USERNAME] = "username_mismatch"
+            elif password and not entered_username:
+                errors[CONF_USERNAME] = "username_required"
+            elif entered_username and not password:
+                errors[CONF_PASSWORD] = "password_required"
         except AurralVersionError:
             errors["base"] = "unsupported_version"
         except AurralAuthError:
@@ -110,15 +134,13 @@ class AurralConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             data, errors = await self._validate({**user_input, CONF_URL: entry.data[CONF_URL]})
-            if not errors and data[CONF_USERNAME] != entry.data.get(CONF_USERNAME):
+            if not errors and data[CONF_USERNAME].lower() != str(entry.data.get(CONF_USERNAME, "")).lower():
                 errors["base"] = "wrong_account"
             if not errors:
                 return self.async_update_reload_and_abort(entry, data=data)
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema(
-                {vol.Required(CONF_API_KEY): _SECRET, vol.Optional(CONF_PASSWORD): _SECRET}
-            ),
+            data_schema=vol.Schema(_account_fields(user_input or entry.data)),
             errors=errors,
             description_placeholders={"username": entry.data.get(CONF_USERNAME, "")},
         )
