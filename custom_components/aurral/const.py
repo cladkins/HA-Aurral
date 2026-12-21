@@ -29,3 +29,7 @@ SERVICE_PLAY_TRACK = "play_track"
 SERVICE_PLAY_ALBUM = "play_album"
 
 MEDIA_ID_PREFIX = "aurral"
+
+CONF_SPEAKERS = "speakers"
+CONF_STREAM_FORMAT = "stream_format"
+DEFAULT_STREAM_FORMAT = "original"

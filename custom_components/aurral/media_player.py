@@ -1,7 +1,9 @@
 """Media player for one Aurral account.
 
-With a password, the entity follows a live Aurral player over the websocket
-and controls it. Without one, it shows the saved play queue read-only.
+The entity plays in one of three ways, chosen with the source selector:
+- on a Home Assistant speaker, where the integration owns the queue,
+- on an open Aurral player, followed and controlled over the websocket,
+- or, with neither, it shows Aurral's saved play queue read-only.
 """
 
 from __future__ import annotations
@@ -21,9 +23,10 @@ from homeassistant.components.media_player import (
     SearchMedia,
     SearchMediaQuery,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
@@ -33,6 +36,7 @@ from .coordinator import AurralConfigEntry, AurralCoordinator, AurralData
 from .entity import device_info
 from .playback import album_media_id, async_play, async_send, parse_media_id, track_media_id
 from .player import PlayerError, PlayerState
+from .speakers import SpeakerSession
 from .services import shape_search
 
 BASE_FEATURES = MediaPlayerEntityFeature.BROWSE_MEDIA | MediaPlayerEntityFeature.SEARCH_MEDIA
@@ -43,6 +47,15 @@ LIVE_FEATURES = (
     | MediaPlayerEntityFeature.PREVIOUS_TRACK
     | MediaPlayerEntityFeature.SEEK
     | MediaPlayerEntityFeature.SHUFFLE_SET
+    | MediaPlayerEntityFeature.PLAY_MEDIA
+    | MediaPlayerEntityFeature.MEDIA_ENQUEUE
+    | MediaPlayerEntityFeature.SELECT_SOURCE
+)
+SPEAKER_FEATURES = (
+    MediaPlayerEntityFeature.PLAY
+    | MediaPlayerEntityFeature.PAUSE
+    | MediaPlayerEntityFeature.NEXT_TRACK
+    | MediaPlayerEntityFeature.PREVIOUS_TRACK
     | MediaPlayerEntityFeature.PLAY_MEDIA
     | MediaPlayerEntityFeature.MEDIA_ENQUEUE
     | MediaPlayerEntityFeature.SELECT_SOURCE
@@ -73,12 +86,49 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
         self._attr_extra_state_attributes = {
             "config_entry_id": entry.entry_id,
             "live_control": data.player is not None,
+            "speakers_configured": bool(data.speaker_entities),
         }
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if self._data.speaker_entities:
+            # Speakers can load after this entity, be renamed, or change volume.
+
+            @callback
+            def speaker_changed(_event: Event[EventStateChangedData]) -> None:
+                self.async_write_ha_state()
+
+            self.async_on_remove(
+                async_track_state_change_event(
+                    self.hass,
+                    [e for e in self._data.speaker_entities if e != self.entity_id],
+                    speaker_changed,
+                )
+            )
 
     @property
     def _live(self) -> PlayerState | None:
         player = self._data.player
         return player.state if player is not None and player.connected else None
+
+    @property
+    def _speaker(self) -> SpeakerSession | None:
+        """The speaker session, when a Home Assistant speaker is the chosen device."""
+        session = self._data.speakers
+        return session if session.target else None
+
+    def _speaker_labels(self) -> dict[str, str]:
+        """Map a display name to each configured speaker that exists."""
+        taken = {d.name for d in self._data.player.devices} if self._data.player else set()
+        labels: dict[str, str] = {}
+        for entity_id in self._data.speaker_entities:
+            if entity_id == self.entity_id or (state := self.hass.states.get(entity_id)) is None:
+                continue
+            label = state.name
+            if label in taken or label in labels:
+                label = f"{label} ({entity_id})"
+            labels[label] = entity_id
+        return labels
 
     @property
     def _saved_track(self) -> dict[str, Any] | None:
@@ -93,6 +143,15 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
 
     @property
     def state(self) -> MediaPlayerState:
+        if (speaker := self._speaker) is not None:
+            target = speaker.target_state
+            if not speaker.active or speaker.current is None or target is None:
+                return MediaPlayerState.IDLE
+            if target.state == "playing":
+                return MediaPlayerState.PLAYING
+            if target.state == "paused":
+                return MediaPlayerState.PAUSED
+            return MediaPlayerState.BUFFERING
         live = self._live
         if live is not None:
             if live.track is None:
@@ -103,14 +162,26 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
 
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
+        pick = MediaPlayerEntityFeature.SELECT_SOURCE if self._data.speaker_entities else 0
+        if (speaker := self._speaker) is not None:
+            features = BASE_FEATURES | SPEAKER_FEATURES
+            if speaker.target_supports(MediaPlayerEntityFeature.SEEK):
+                features |= MediaPlayerEntityFeature.SEEK
+            if speaker.target_supports(MediaPlayerEntityFeature.VOLUME_SET):
+                features |= MediaPlayerEntityFeature.VOLUME_SET
+            if speaker.target_supports(MediaPlayerEntityFeature.VOLUME_MUTE):
+                features |= MediaPlayerEntityFeature.VOLUME_MUTE
+            return features
         player = self._data.player
         if player is None or not player.connected or player.target is None:
-            return BASE_FEATURES
+            return BASE_FEATURES | pick
         live = self._live
         volume = VOLUME_FEATURES if live is not None and live.can_set_volume else 0
         return BASE_FEATURES | LIVE_FEATURES | volume
 
     def _field(self, live_name: str, saved_name: str) -> str | None:
+        if (speaker := self._speaker) is not None:
+            return getattr(speaker.current, live_name) if speaker.current else None
         live = self._live
         if live is not None:
             return (getattr(live.track, live_name) or None) if live.track else None
@@ -132,6 +203,9 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
 
     @property
     def media_content_id(self) -> str | None:
+        if (speaker := self._speaker) is not None:
+            track = speaker.current
+            return track_media_id(track.album_id, track.track_id) if track else None
         live = self._live
         track = live.track if live else None
         if track and track.album_id and track.library_track_id:
@@ -140,6 +214,8 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
 
     @property
     def media_duration(self) -> float | None:
+        if (speaker := self._speaker) is not None:
+            return speaker.current.duration if speaker.current else None
         live = self._live
         if live is not None:
             return live.duration or (live.track.duration if live.track else None)
@@ -147,13 +223,34 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
         value = saved.get("durationMs") if saved else None
         return value / 1000 if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
+    def _speaker_attr(self, name: str) -> Any:
+        speaker = self._speaker
+        target = speaker.target_state if speaker else None
+        return target.attributes.get(name) if target else None
+
     @property
     def media_position(self) -> float | None:
+        if (speaker := self._speaker) is not None:
+            if not speaker.active or speaker.current is None:
+                return None
+            reported = self._speaker_attr("media_position")
+            if isinstance(reported, (int, float)) and not isinstance(reported, bool):
+                return float(reported)
+            return round(speaker.elapsed, 1)
         live = self._live
         return live.position if live is not None and live.track else None
 
     @property
     def media_position_updated_at(self) -> dt.datetime | None:
+        if (speaker := self._speaker) is not None:
+            if not speaker.active or speaker.current is None:
+                return None
+            reported = self._speaker_attr("media_position_updated_at")
+            if isinstance(reported, dt.datetime) and isinstance(
+                self._speaker_attr("media_position"), (int, float)
+            ):
+                return reported
+            return dt_util.utcnow()
         live = self._live
         if live is None or live.track is None:
             return None
@@ -161,31 +258,43 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
 
     @property
     def volume_level(self) -> float | None:
+        if self._speaker is not None:
+            value = self._speaker_attr("volume_level")
+            return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
         live = self._live
         return live.volume if live is not None else None
 
     @property
     def is_volume_muted(self) -> bool | None:
+        if self._speaker is not None:
+            value = self._speaker_attr("is_volume_muted")
+            return value if isinstance(value, bool) else None
         live = self._live
         return live.muted if live is not None else None
 
     @property
     def shuffle(self) -> bool | None:
         live = self._live
-        return live.shuffle if live is not None else None
+        return live.shuffle if live is not None and self._speaker is None else None
 
     @property
     def source(self) -> str | None:
+        if (speaker := self._speaker) is not None:
+            return next((label for label, eid in self._speaker_labels().items() if eid == speaker.target), None)
         player = self._data.player
         return player.target.name if player and player.target else None
 
     @property
     def source_list(self) -> list[str] | None:
         player = self._data.player
-        return sorted({d.name for d in player.devices}) if player else None
+        names = {d.name for d in player.devices} if player else set()
+        names.update(self._speaker_labels())
+        return sorted(names) if names or player else None
 
     @property
     def _artwork(self) -> str | None:
+        if (speaker := self._speaker) is not None:
+            return speaker.current.artwork if speaker.current else None
         live = self._live
         if live is not None:
             return live.track.artwork if live.track else None
@@ -219,37 +328,65 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
             return None, None
 
     async def async_media_play(self) -> None:
+        if (speaker := self._speaker) is not None:
+            # With nothing queued yet, pick up where Aurral's saved queue left off.
+            speaker.load_saved(self.coordinator.data.queue if self.coordinator.data else None)
+            await speaker.async_play()
+            return
         await async_send(self._data, {"type": "play"})
 
     async def async_media_pause(self) -> None:
+        if (speaker := self._speaker) is not None:
+            await speaker.async_pause()
+            return
         await async_send(self._data, {"type": "pause"})
 
     async def async_media_next_track(self) -> None:
+        if (speaker := self._speaker) is not None:
+            await speaker.async_next()
+            return
         await async_send(self._data, {"type": "next"})
 
     async def async_media_previous_track(self) -> None:
+        if (speaker := self._speaker) is not None:
+            await speaker.async_previous()
+            return
         await async_send(self._data, {"type": "previous"})
 
     async def async_media_seek(self, position: float) -> None:
+        if (speaker := self._speaker) is not None:
+            await speaker.async_seek(position)
+            return
         await async_send(self._data, {"type": "seek", "position": max(0.0, float(position))})
 
     async def async_set_volume_level(self, volume: float) -> None:
+        if (speaker := self._speaker) is not None:
+            await speaker.async_set_volume(volume)
+            return
         await async_send(self._data, {"type": "set_volume", "volume": min(1.0, max(0.0, float(volume)))})
 
     async def async_mute_volume(self, mute: bool) -> None:
+        if (speaker := self._speaker) is not None:
+            await speaker.async_mute(mute)
+            return
         await async_send(self._data, {"type": "set_muted", "muted": bool(mute)})
 
     async def async_set_shuffle(self, shuffle: bool) -> None:
         await async_send(self._data, {"type": "set_shuffle", "enabled": bool(shuffle)})
 
     async def async_select_source(self, source: str) -> None:
+        """Choose a Home Assistant speaker or an open Aurral player."""
+        if (entity_id := self._speaker_labels().get(source)) is not None:
+            await self._data.speakers.async_set_target(entity_id)
+            return
         player = self._data.player
         if player is None:
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="live_control_off")
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_player")
         try:
             await player.select_device(source)
         except PlayerError as err:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_player") from err
+        await self._data.speakers.async_set_target(None)
 
     async def async_play_media(self, media_type: MediaType | str, media_id: str, **kwargs: Any) -> None:
         album_id, track_id = parse_media_id(media_id)

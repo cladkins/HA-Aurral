@@ -13,6 +13,7 @@ API_KEY = "test-api-key-0123456789"
 PASSWORD = "correct horse battery"
 USERNAME = "homeassistant"
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+AUDIO = b"\x00\x00\x00\x20ftypM4A " + b"a" * 64
 
 TRACK = {
     "entryId": "e1",
@@ -74,6 +75,9 @@ class FakeAurral:
         self.command_ok = True
         self.sockets: list[web.WebSocketResponse] = []
         self.reject_ws_once = False
+        self.stream_requests: list[tuple[str, str, Any, dict[str, str]]] = []
+        self.saved_queues: list[dict[str, Any]] = []
+        self.play_events: list[tuple[str, dict[str, Any]]] = []
         self.app = web.Application(middlewares=[self._record])
         add = self.app.router.add_route
         add("GET", "/api/health/bootstrap", self.bootstrap)
@@ -88,6 +92,11 @@ class FakeAurral:
         add("GET", "/api/library/albums/{album_id}", self.album)
         add("GET", "/api/library/albums/{album_id}/cover", self.cover)
         add("GET", "/api/library/tracks", self.tracks)
+        add("GET", "/api/library/stream/{album_id}/{track_id}", self.stream)
+        add("HEAD", "/api/library/stream/{album_id}/{track_id}", self.stream)
+        add("PUT", "/api/play-queue", self.save_queue)
+        add("POST", "/api/play-events", self.play_event)
+        add("POST", "/api/play-events/now-playing", self.play_event)
         add("GET", "/ws", self.websocket)
 
     @web.middleware
@@ -161,7 +170,7 @@ class FakeAurral:
         if not self._authed(request):
             return self._deny()
         track = {"id": "119", "title": "Dandelion", "artist": "Oliver Hazard", "album": "The Flood",
-                 "durationMs": 190700, "artworkUrl": "/api/library/artwork/album/57", "streamPath": "/library/stream/57/119"}
+                 "libraryTrackId": 119, "libraryAlbumId": 57, "durationMs": 190700, "artworkUrl": "/api/library/artwork/album/57", "streamPath": "/library/stream/57/119"}
         return web.json_response({"queue": {"changed": 1, "changedBy": "x", "tracks": [track, track], "currentIndex": 0, "positionMs": 0}})
 
     async def downloads(self, request: web.Request) -> web.Response:
@@ -205,6 +214,30 @@ class FakeAurral:
                 {"id": "121", "albumId": album, "title": "Missing", "trackNumber": 3, "streamPath": None},
             ]
         )
+
+    async def stream(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        self.stream_requests.append((request.method, request.match_info["track_id"], request.headers.get("Range"), dict(request.query)))
+        if request.query.get("format") == "mp3":
+            return web.Response(body=AUDIO, content_type="audio/mpeg")
+        headers = {"Accept-Ranges": "bytes"}
+        if request.headers.get("Range") == "bytes=0-3":
+            headers["Content-Range"] = f"bytes 0-3/{len(AUDIO)}"
+            return web.Response(status=206, body=AUDIO[:4], content_type="audio/mp4", headers=headers)
+        return web.Response(body=AUDIO, content_type="audio/mp4", headers=headers)
+
+    async def save_queue(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        self.saved_queues.append(await request.json())
+        return web.json_response({"changed": 2})
+
+    async def play_event(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        self.play_events.append((request.path.rsplit("/", 1)[-1], await request.json()))
+        return web.json_response({"event": {}}, status=202 if request.path.endswith("now-playing") else 201)
 
     async def websocket(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse()

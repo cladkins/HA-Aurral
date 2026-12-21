@@ -9,8 +9,8 @@ This is a community project. It is not part of Aurral or Home Assistant.
 | Part | Status | What it is |
 | --- | --- | --- |
 | [Save plays](plugins/save-plays/) | Available | An Aurral plugin that saves every song people play to your Library, including songs played on Home Assistant speakers, and can seed the Library from each user's Spotify import. |
-| [Home Assistant integration](#home-assistant-integration) | Phase 1 | A media player, sensors, and actions for one Aurral account. |
-| [Dashboard card](#dashboard-card) | Phase 1 | Now playing, playback control, search, add to library, and play. Sized for wall tablets. |
+| [Home Assistant integration](#home-assistant-integration) | Phase 2 | A media player, sensors, and actions for one Aurral account. |
+| [Dashboard card](#dashboard-card) | Phase 2 | Now playing, playback control, search, add to library, and play. Sized for wall tablets. |
 
 ## Install the Aurral plugin
 
@@ -38,6 +38,26 @@ The API key and the sign-in have to belong to one Aurral account. Aurral ties th
 
 To change the server or the account later, open the integration and choose **Reconfigure**. If Aurral refuses the saved key or password, Home Assistant asks you to sign in again.
 
+### Play on Home Assistant speakers
+
+Aurral can play on any Home Assistant media player that plays a web address, including Music Assistant players. No Aurral tab has to be open, and only the API key is needed.
+
+1. Open the Aurral integration and choose **Configure**.
+2. Pick the speakers Aurral is allowed to use.
+3. On the card, tap the playback device and pick a speaker. The media player's source selector does the same.
+
+How it works:
+
+- Home Assistant keeps the queue. It hands the speaker one track at a time and starts the next when a track ends.
+- The speaker gets a Home Assistant address signed for that one track. The address expires after 12 hours. Home Assistant fetches the audio from Aurral with the API key and relays it, so no Aurral key, password, or session ever reaches a speaker.
+- Aurral stays in step. Home Assistant saves the queue and position to Aurral's play queue, shares what is playing, and records a play in your Aurral history after half a track or at its end.
+- With nothing queued, Play picks up Aurral's saved queue.
+- Pause, play, next, previous, and the queue work on every speaker. Seek and volume work when the speaker supports them.
+
+The **Stream format** option sends the original file by default. Choose MP3 or FLAC when a speaker cannot play your files. Aurral does the conversion. MP3 streams cannot seek.
+
+Speakers need to reach Home Assistant on your network. Home Assistant uses the local network address set under **Settings > System > Network**.
+
 ### What you get
 
 - **Media player.** Title, artist, album, artwork, position, and state of the Aurral player it follows, with play, pause, next, previous, seek, volume, mute, and shuffle. Pick which open Aurral player to follow with the source selector. The media browser lists library albums, and media search finds library tracks and albums.
@@ -60,8 +80,12 @@ Search results that are in the library get Play and Add to queue buttons. Other 
 
 ### Known limits
 
-- **Playback happens in an open Aurral player.** Phase 1 controls an Aurral web or app player signed in to the same account. With no player open, there is nothing to control and Play does nothing. Playing on Home Assistant speakers is Phase 2.
-- **One account.** The integration sees only players signed in to the account it uses. Tablets signed in to a different Aurral account are invisible to it.
+- **Speaker playback is one track at a time.** Home Assistant starts each track when the last one ends, so there is a short gap between tracks and no crossfade.
+- **Track end is detected from the speaker's state.** A speaker that reports its state late or wrongly can skip late or stop at the end of a track. Stopping a speaker from its own app mid-track stops the queue and keeps it. Press Play to start that track again.
+- **Shuffle and repeat are not offered on speakers.** Shuffle works when you start an album with the shuffle option.
+- **The playback device choice is not saved.** After a Home Assistant restart, pick the speaker again.
+- **A signed stream address works for 12 hours** for anyone on your network who sees it. It covers one track.
+- **Open Aurral players are one account.** The integration sees only Aurral players signed in to the account it uses. Tablets signed in to a different Aurral account are invisible to it.
 - **The live player channel is not part of Aurral's documented API.** Aurral may change it in any release. The integration checks every message and falls back to the saved play queue when something does not match.
 - **Songs outside the library cannot be played in full.** Aurral only offers a 30 second preview for them. Add the song, wait for the download, then play it.
 - **Home Assistant appears as a device** named "Home Assistant" in Aurral's device list, and as a signed-in session under **Devices**. The session is signed out when the integration unloads.
@@ -77,8 +101,13 @@ Checked against a real Aurral 3.4.1 server with a throwaway script, before the i
 - Seeing a browser player's state, and pause, play, seek, and next.
 - Library audio streams and the 30 second preview for songs outside the library.
 
+Checked on a real Home Assistant and Aurral pair after Phase 1 merged:
+
+- Setup with API key, username, and password, the live player channel, both sensors, and Play from Home Assistant reaching a browser player.
+
 Checked only by the automated tests, against a fake Aurral server:
 
+- All of speaker playback: the signed stream relay, queue advance at track end, saving the queue and plays to Aurral, the speaker options, and switching between a speaker and an Aurral player. The speaker in the tests is a fake.
 - Everything inside Home Assistant: the config flow, reauth, reconfigure, entities, actions, diagnostics, and the artwork proxy.
 - Adding a track to the library, volume, mute, shuffle, starting playback of a track or album, and choosing a player.
 - Reconnect and backoff, and signing in again after Aurral ends the session.

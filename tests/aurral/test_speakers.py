@@ -1,0 +1,308 @@
+"""Phase 2: playing Aurral on Home Assistant speakers."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
+from homeassistant.components.media_player import (
+    DATA_COMPONENT,
+    MediaPlayerEntity,
+    MediaPlayerEntityFeature,
+    MediaPlayerState,
+)
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.network import NoURLAvailableError
+
+from custom_components.aurral.const import DOMAIN
+
+from .conftest import API_KEY, AUDIO, PASSWORD, PNG, USERNAME, FakeAurral, wait_for
+
+PLAYER = "media_player.aurral_homeassistant"
+SPEAKER = "media_player.kitchen"
+HA_URL = "http://ha.test:8123"
+
+
+class FakeSpeaker(MediaPlayerEntity):
+    """A speaker that records what it is asked to do."""
+
+    _attr_name = "Kitchen"
+    _attr_should_poll = False
+    _attr_supported_features = (
+        MediaPlayerEntityFeature.PLAY_MEDIA
+        | MediaPlayerEntityFeature.PLAY
+        | MediaPlayerEntityFeature.PAUSE
+        | MediaPlayerEntityFeature.STOP
+        | MediaPlayerEntityFeature.SEEK
+        | MediaPlayerEntityFeature.VOLUME_SET
+        | MediaPlayerEntityFeature.VOLUME_MUTE
+    )
+
+    def __init__(self) -> None:
+        self.entity_id = SPEAKER
+        self._attr_state = MediaPlayerState.IDLE
+        self._attr_volume_level = 0.4
+        self.calls: list[tuple[str, Any]] = []
+
+    def set(self, state: MediaPlayerState) -> None:
+        self._attr_state = state
+        self.async_write_ha_state()
+
+    async def async_play_media(self, media_type: str, media_id: str, **kwargs: Any) -> None:
+        self.calls.append(("play_media", {"id": media_id, "type": media_type, **kwargs}))
+
+    async def async_media_pause(self) -> None:
+        self.calls.append(("pause", None))
+        self.set(MediaPlayerState.PAUSED)
+
+    async def async_media_play(self) -> None:
+        self.calls.append(("play", None))
+        self.set(MediaPlayerState.PLAYING)
+
+    async def async_media_stop(self) -> None:
+        self.calls.append(("stop", None))
+
+    async def async_media_seek(self, position: float) -> None:
+        self.calls.append(("seek", position))
+
+    async def async_set_volume_level(self, volume: float) -> None:
+        self.calls.append(("volume", volume))
+        self._attr_volume_level = volume
+        self.async_write_ha_state()
+
+    @property
+    def urls(self) -> list[str]:
+        return [data["id"] for name, data in self.calls if name == "play_media"]
+
+
+@pytest.fixture
+async def rig(hass: HomeAssistant, aurral: FakeAurral, request: pytest.FixtureRequest) -> Any:
+    """An Aurral entry with one fake speaker offered. Key-only unless marked live."""
+    live = request.node.get_closest_marker("live") is not None
+    hass.config.internal_url = HA_URL
+    data = {"url": aurral.url, "api_key": API_KEY, "username": USERNAME}
+    if live:
+        data["password"] = PASSWORD
+    entry = MockConfigEntry(domain=DOMAIN, title=f"Aurral ({USERNAME})", data=data,
+                            options={"speakers": [SPEAKER, PLAYER, "media_player.gone"], "stream_format": "original"})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    speaker = FakeSpeaker()
+    await hass.data[DATA_COMPONENT].async_add_entities([speaker])
+    await hass.async_block_till_done()
+    if live:
+        await wait_for(lambda: hass.states.get(PLAYER).state == "playing")
+    yield entry, speaker
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def _call(hass: HomeAssistant, service: str, **data: Any) -> None:
+    await hass.services.async_call("media_player", service, {"entity_id": PLAYER, **data}, blocking=True)
+    await hass.async_block_till_done()
+
+
+def _session(entry: MockConfigEntry) -> Any:
+    return entry.runtime_data.speakers
+
+
+async def test_speaker_is_offered_and_plays_through_a_signed_url(
+    hass: HomeAssistant, aurral: FakeAurral, rig: Any, hass_client_no_auth: Any
+) -> None:
+    entry, speaker = rig
+    state = hass.states.get(PLAYER)
+    assert state.attributes["source_list"] == ["Kitchen"], "missing and own entities are not offered"
+    assert state.attributes["supported_features"] & MediaPlayerEntityFeature.SELECT_SOURCE
+    assert not state.attributes["supported_features"] & MediaPlayerEntityFeature.PLAY
+
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    await hass.async_block_till_done()
+
+    url = speaker.urls[-1]
+    assert url.startswith(f"{HA_URL}/api/aurral/stream/{entry.entry_id}/57/119?authSig=")
+    assert API_KEY not in url and "token" not in url and aurral.url not in url
+    extra = speaker.calls[-1][1]["extra"]
+    assert extra["title"] == "Dandelion" and extra["metadata"]["artist"] == "Oliver Hazard"
+    assert extra["thumb"].startswith(f"{HA_URL}/api/aurral/image/{entry.entry_id}?") and "authSig=" in extra["thumb"]
+
+    client = await hass_client_no_auth()
+    path = url.removeprefix(HA_URL)
+    response = await client.get(path)
+    assert response.status == 200 and await response.read() == AUDIO
+    assert response.headers["Content-Type"] == "audio/mp4" and response.headers["Accept-Ranges"] == "bytes"
+    ranged = await client.get(path, headers={"Range": "bytes=0-3"})
+    assert ranged.status == 206 and await ranged.read() == AUDIO[:4]
+    assert ranged.headers["Content-Range"] == f"bytes 0-3/{len(AUDIO)}"
+    assert (await client.head(path)).status == 200
+    assert (await client.get(path, headers={"Range": "bytes=0-3, 9-12"})).status == 400
+    assert (await client.get(path.split("?")[0])).status == 401, "no signature, no audio"
+    assert (await client.get(path.replace("/57/119", "/57/120"))).status == 401, "a signature covers one track"
+    thumb = await client.get(extra["thumb"].removeprefix(HA_URL))
+    assert thumb.status == 200 and await thumb.read() == PNG
+    assert aurral.keys_in_urls == 0
+
+    speaker.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    state = hass.states.get(PLAYER)
+    assert state.state == "playing" and state.attributes["source"] == "Kitchen"
+    assert (state.attributes["media_title"], state.attributes["media_artist"]) == ("Dandelion", "Oliver Hazard")
+    assert state.attributes["volume_level"] == 0.4
+    assert hass.states.get("sensor.aurral_homeassistant_queue_length").state == "2"
+
+
+async def test_queue_advances_and_aurral_stays_in_step(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    await wait_for(lambda: aurral.saved_queues and any(kind == "now-playing" for kind, _ in aurral.play_events))
+    assert aurral.saved_queues[-1]["streamPaths"] == ["/library/stream/57/119", "/library/stream/57/120"]
+    assert aurral.saved_queues[-1]["current"] == 0 and aurral.saved_queues[-1]["device"] == "Home Assistant: Kitchen"
+
+    # The speaker blips idle while loading. That is not the end of the track.
+    speaker.set(MediaPlayerState.IDLE)
+    speaker.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    assert session.active and len(speaker.urls) == 1
+
+    # The track plays to its end, then the speaker goes idle.
+    session._grace_until = 0
+    session._played = 189.0
+    speaker.set(MediaPlayerState.IDLE)
+    await wait_for(lambda: len(speaker.urls) == 2)
+    assert "/57/120?" in speaker.urls[-1]
+    await wait_for(lambda: any(kind == "play-events" for kind, _ in aurral.play_events))
+    kind, played = next(e for e in aurral.play_events if e[0] == "play-events")
+    assert played["title"] == "Dandelion" and played["source"] == "home-assistant" and played["albumId"] == 57
+    await wait_for(lambda: aurral.saved_queues[-1]["current"] == 1)
+    assert hass.states.get(PLAYER).attributes["media_title"] == "So Cool"
+
+    # The last track ends. Nothing is left, so playback stops.
+    speaker.set(MediaPlayerState.PLAYING)
+    session._grace_until = 0
+    session._played = 199.0
+    speaker.set(MediaPlayerState.IDLE)
+    await hass.async_block_till_done()
+    await wait_for(lambda: not session.active)
+    assert len(speaker.urls) == 2 and hass.states.get(PLAYER).state == "idle"
+
+
+async def test_stop_on_the_speaker_does_not_skip(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    speaker.set(MediaPlayerState.PLAYING)
+    session._grace_until = 0
+    session._played = 20.0
+    speaker.set(MediaPlayerState.IDLE)
+    await hass.async_block_till_done()
+    assert not session.active and len(speaker.urls) == 1 and len(session.queue) == 2
+    assert not any(kind == "play-events" for kind, _ in aurral.play_events), "20 seconds is not a play"
+    await _call(hass, "media_play")
+    assert len(speaker.urls) == 2 and "/57/119?" in speaker.urls[-1], "play starts the same track again"
+
+
+async def test_controls_are_forwarded(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    speaker.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    features = hass.states.get(PLAYER).attributes["supported_features"]
+    assert features & MediaPlayerEntityFeature.SEEK and features & MediaPlayerEntityFeature.VOLUME_SET
+    await _call(hass, "media_pause")
+    assert hass.states.get(PLAYER).state == "paused"
+    await _call(hass, "media_play")
+    await _call(hass, "media_seek", seek_position=42)
+    await _call(hass, "volume_set", volume_level=0.2)
+    assert [c for c in speaker.calls if c[0] != "play_media"] == [("pause", None), ("play", None), ("seek", 42.0), ("volume", 0.2)]
+    await _call(hass, "media_next_track")
+    assert "/57/120?" in speaker.urls[-1]
+    await _call(hass, "media_previous_track")
+    assert "/57/119?" in speaker.urls[-1]
+    session._played = 30.0
+    await _call(hass, "media_previous_track")
+    assert "/57/119?" in speaker.urls[-1], "previous restarts a track that has played a while"
+    await hass.services.async_call(DOMAIN, "play_track", {"library_album_id": 57, "library_track_id": 120, "enqueue": "add"}, blocking=True)
+    assert [t.track_id for t in session.queue] == [119, 120, 120]
+    await _call(hass, "play_media", media_content_type="track", media_content_id="aurral:track:57:120")
+    assert [t.track_id for t in session.queue] == [120] and "/57/120?" in speaker.urls[-1]
+
+
+async def test_play_with_empty_queue_resumes_aurrals_saved_queue(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    await _call(hass, "select_source", source="Kitchen")
+    assert hass.states.get(PLAYER).state == "idle"
+    await _call(hass, "media_play")
+    assert "/57/119?" in speaker.urls[-1] and len(_session(entry).queue) == 2
+
+
+async def test_errors(hass: HomeAssistant, aurral: FakeAurral, rig: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    entry, speaker = rig
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    with pytest.raises(HomeAssistantError):
+        await _call(hass, "select_source", source="Nope")
+    await _call(hass, "select_source", source="Kitchen")
+    def no_url(*args: Any, **kwargs: Any) -> str:
+        raise NoURLAvailableError
+
+    monkeypatch.setattr("custom_components.aurral.speakers.get_url", no_url)
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    assert not speaker.urls
+
+
+@pytest.mark.live
+async def test_switching_between_speaker_and_aurral_player(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    assert hass.states.get(PLAYER).attributes["source_list"] == ["Firefox on Mac", "Kitchen"]
+    await _call(hass, "select_source", source="Kitchen")
+    assert hass.states.get(PLAYER).state == "idle" and hass.states.get(PLAYER).attributes["source"] == "Kitchen"
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    assert speaker.urls and not aurral.commands, "the speaker plays, the browser is left alone"
+    await _call(hass, "select_source", source="Firefox on Mac")
+    assert ("stop", None) in speaker.calls
+    await wait_for(lambda: hass.states.get(PLAYER).state == "playing")
+    assert hass.states.get(PLAYER).attributes["source"] == "Firefox on Mac"
+    await _call(hass, "media_pause")
+    assert aurral.commands[-1]["command"] == {"type": "pause"}
+
+
+async def test_mp3_format_option_and_options_flow(hass: HomeAssistant, aurral: FakeAurral, hass_client_no_auth: Any) -> None:
+    hass.config.internal_url = HA_URL
+    entry = MockConfigEntry(domain=DOMAIN, title=f"Aurral ({USERNAME})",
+                            data={"url": aurral.url, "api_key": API_KEY, "username": USERNAME})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert "source_list" not in hass.states.get(PLAYER).attributes
+    speaker = FakeSpeaker()
+    await hass.data[DATA_COMPONENT].async_add_entities([speaker])
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "init"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"speakers": [SPEAKER], "stream_format": "mp3"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED and entry.options == {"speakers": [SPEAKER], "stream_format": "mp3"}
+
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_track", {"library_album_id": 57, "library_track_id": 119}, blocking=True)
+    path = speaker.urls[-1].removeprefix(HA_URL)
+    assert "format=mp3" in path
+    client = await hass_client_no_auth()
+    response = await client.get(path)
+    assert response.status == 200 and response.headers["Content-Type"] == "audio/mpeg"
+    assert aurral.stream_requests[-1][3] == {"format": "mp3"}
+    assert (await client.get(path.replace("format=mp3", "format=exe"))).status in (400, 401)
+    await hass.config_entries.async_unload(entry.entry_id)

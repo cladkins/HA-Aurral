@@ -8,6 +8,8 @@ X-Api-Key header and never in a URL.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 import re
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -36,6 +38,14 @@ _IMAGE_PATH_RE = re.compile(
     r")$"
 )
 _IMAGE_QUERY_RE = re.compile(r"^[A-Za-z0-9=&._-]{0,200}$")
+_RANGE_RE = re.compile(r"^bytes=\d{0,15}-\d{0,15}$")
+STREAM_FORMATS = ("original", "mp3", "flac")
+STREAM_TIMEOUT = aiohttp.ClientTimeout(total=None, connect=20, sock_read=60)
+
+
+def library_stream_path(album_id: Any, track_id: Any) -> str:
+    """The documented stream path of a library track, without the /api prefix."""
+    return f"/library/stream/{validate_library_id(album_id)}/{validate_library_id(track_id)}"
 
 
 class AurralError(Exception):
@@ -309,6 +319,61 @@ class AurralClient:
             "POST", "/api/library/downloads/track", json=payload, ok=(200, 201, 202)
         )
         return body if isinstance(body, dict) else {}
+
+    async def save_play_queue(
+        self, stream_paths: list[str], current: int, position_ms: int, device: str
+    ) -> None:
+        """Save the account's play queue. This changes the queue Aurral shows."""
+        await self._request(
+            "PUT",
+            "/api/play-queue",
+            json={
+                "streamPaths": stream_paths[:1000],
+                "current": max(0, int(current)),
+                "positionMs": max(0, int(position_ms)),
+                "device": (clean_text(device) or "Home Assistant")[:100],
+            },
+        )
+
+    async def now_playing(self, fields: dict[str, Any]) -> None:
+        """Share what is playing. Aurral does not record this."""
+        await self._request("POST", "/api/play-events/now-playing", json=fields, ok=(200, 202))
+
+    async def record_play(self, fields: dict[str, Any]) -> None:
+        """Record one play in the account's listening history."""
+        await self._request("POST", "/api/play-events", json=fields, ok=(200, 201))
+
+    @asynccontextmanager
+    async def open_stream(
+        self,
+        album_id: Any,
+        track_id: Any,
+        *,
+        method: str = "GET",
+        range_header: str | None = None,
+        stream_format: str = "original",
+    ) -> AsyncIterator[aiohttp.ClientResponse]:
+        """Open a library track's audio stream. The caller relays the body."""
+        if method not in ("GET", "HEAD") or stream_format not in STREAM_FORMATS:
+            raise InvalidInput("invalid_stream_request")
+        headers = {"X-Api-Key": self._api_key}
+        if range_header is not None:
+            if not _RANGE_RE.fullmatch(range_header):
+                raise InvalidInput("invalid_range")
+            headers["Range"] = range_header
+        params = {} if stream_format == "original" else {"format": stream_format}
+        url = f"{self.base_url}/api{library_stream_path(album_id, track_id)}"
+        try:
+            async with self._session.request(
+                method, url, headers=headers, params=params, timeout=STREAM_TIMEOUT, allow_redirects=False
+            ) as resp:
+                if resp.status == 401:
+                    raise AurralAuthError("Unauthorized")
+                if resp.status not in (200, 206):
+                    raise AurralApiError(resp.status, "Stream not available")
+                yield resp
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise AurralConnectionError(type(err).__name__) from err
 
     async def fetch_image(self, path: str) -> tuple[bytes, str]:
         """Fetch artwork from an allowed Aurral image path."""

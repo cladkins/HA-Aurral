@@ -7,9 +7,20 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -22,7 +33,17 @@ from .api import (
     AurralVersionError,
     InvalidInput,
 )
-from .const import CONF_API_KEY, CONF_PASSWORD, CONF_URL, CONF_USERNAME, DOMAIN
+from .api import STREAM_FORMATS
+from .const import (
+    CONF_API_KEY,
+    CONF_PASSWORD,
+    CONF_SPEAKERS,
+    CONF_STREAM_FORMAT,
+    CONF_URL,
+    CONF_USERNAME,
+    DEFAULT_STREAM_FORMAT,
+    DOMAIN,
+)
 
 _URL = TextSelector(TextSelectorConfig(type=TextSelectorType.URL))
 _SECRET = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
@@ -58,6 +79,11 @@ class AurralConfigFlow(ConfigFlow, domain=DOMAIN):
     """Set up Aurral with a URL, a personal API key, and an optional password."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> AurralOptionsFlow:
+        return AurralOptionsFlow()
 
     async def _validate(self, user_input: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
         """Test the connection. Return (entry data, errors)."""
@@ -169,4 +195,35 @@ class AurralConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="reconfigure",
             data_schema=_schema(user_input or entry.data),
             errors=errors,
+        )
+
+
+class AurralOptionsFlow(OptionsFlowWithReload):
+    """Choose the Home Assistant speakers Aurral can play on."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(
+                data={
+                    CONF_SPEAKERS: list(user_input.get(CONF_SPEAKERS, [])),
+                    CONF_STREAM_FORMAT: user_input.get(CONF_STREAM_FORMAT, DEFAULT_STREAM_FORMAT),
+                }
+            )
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_SPEAKERS, default=[]): EntitySelector(
+                    EntitySelectorConfig(domain="media_player", multiple=True)
+                ),
+                vol.Required(CONF_STREAM_FORMAT, default=DEFAULT_STREAM_FORMAT): SelectSelector(
+                    SelectSelectorConfig(
+                        options=list(STREAM_FORMATS),
+                        mode=SelectSelectorMode.DROPDOWN,
+                        translation_key=CONF_STREAM_FORMAT,
+                    )
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(schema, self.config_entry.options),
         )

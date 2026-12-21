@@ -17,6 +17,7 @@ from .const import DOMAIN, POLL_INTERVAL_SECONDS
 
 if TYPE_CHECKING:
     from .player import PlayerConnection
+    from .speakers import SpeakerSession
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,6 +63,8 @@ class AurralData:
     client: AurralClient
     coordinator: AurralCoordinator
     username: str
+    speakers: SpeakerSession
+    speaker_entities: tuple[str, ...] = ()
     player: PlayerConnection | None = None
 
 

@@ -4,3 +4,4 @@ asyncio_default_fixture_loop_scope = "function"
 addopts = "-p no:respx"
 pythonpath = ["."]
 testpaths = ["tests/aurral"]
+markers = ["live: set the entry up with a password, so the live player channel runs"]
