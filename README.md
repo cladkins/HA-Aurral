@@ -202,6 +202,12 @@ The visual editor picks the Aurral media player, sets the library album order, a
 
 **Radio.** Start radio builds a station from a song, an album, or an artist. Aurral picks the songs, from your Library only. A song station opens with the song itself. On a Home Assistant speaker the station asks Aurral for more songs when three or fewer are left, and ends when your Library has nothing new to offer. On an Aurral player the station is one batch of 50 songs. An artist outside your Library works when Aurral has a metadata source for similar artists. The `aurral.play_radio` action does the same from automations.
 
+**Card size.** The card keeps one size while you move between Now playing, Search, Library, Playlists, and Queue. Long lists scroll inside the card.
+
+- On a Sections dashboard, open the card editor and use the **Layout** tab. The card starts at 12 columns by 10 rows, and you drag it to any size from 6 rows up.
+- On Masonry and other views, set "Card height" in the card editor, or `height: 700` in YAML. The value is in pixels, from 380 to 2000. Empty means 640.
+- A short card hides the volume bar first, then the cover art, so the controls stay in view.
+
 **Devices to show, per card.** In the visual editor, tick devices under "Devices to show". The list holds the devices the chosen Aurral player offers. In YAML:
 
 ```yaml
