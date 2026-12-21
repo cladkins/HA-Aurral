@@ -1,0 +1,21 @@
+{
+  "settings": {
+    "dryRun": false
+  },
+  "user": {
+    "id": 1,
+    "username": "alex"
+  },
+  "track": {
+    "id": "12",
+    "title": "Gimme All Your Lovin'",
+    "artist": "ZZ Top",
+    "album": "Eliminator",
+    "durationMs": 241139,
+    "artistMbid": "a81259a0-a2f5-464b-866e-71220f2739f1",
+    "albumMbid": "1bc5ea78-06d4-4a9f-b695-15c5f3f376b7",
+    "trackMbid": "6dd73bac-956b-40ef-be01-860fcdd4990b"
+  },
+  "playedAt": 1797819000000,
+  "source": "native-player"
+}

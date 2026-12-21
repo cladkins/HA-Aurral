@@ -1,0 +1,59 @@
+{
+  "settings": {
+    "spotifyHistory": true,
+    "dryRun": true,
+    "spotifyDays": 30,
+    "spotifyTopTracks": 5,
+    "ignoreUsers": "kiosk"
+  },
+  "sampleImports": [
+    {
+      "username": "alex",
+      "artist": "ZZ Top",
+      "plays": 40,
+      "lastPlayedAt": 1797000000000
+    },
+    {
+      "username": "alex",
+      "artist": "Daft Punk",
+      "plays": 25,
+      "lastPlayedAt": 1796500000000
+    },
+    {
+      "username": "alex",
+      "artist": "Beyonce",
+      "plays": 12,
+      "lastPlayedAt": 1796000000000
+    },
+    {
+      "username": "alex",
+      "artist": "Zxqv Nonexistent Band 9000",
+      "plays": 3,
+      "lastPlayedAt": 1796900000000
+    },
+    {
+      "username": "alex",
+      "artist": "Fleetwood Mac",
+      "plays": 90,
+      "lastPlayedAt": 1780000000000
+    },
+    {
+      "username": "sam",
+      "artist": "Daft Punk",
+      "plays": 7,
+      "lastPlayedAt": 1790000000000
+    },
+    {
+      "username": "sam",
+      "artist": "Norah Jones",
+      "plays": 30,
+      "lastPlayedAt": 1789900000000
+    },
+    {
+      "username": "kiosk",
+      "artist": "Metallica",
+      "plays": 99,
+      "lastPlayedAt": 1797000000000
+    }
+  ]
+}

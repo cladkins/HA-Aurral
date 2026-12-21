@@ -1,0 +1,18 @@
+{
+  "user": {
+    "id": 1,
+    "username": null
+  },
+  "track": {
+    "id": "x",
+    "title": "  ",
+    "artist": "ZZ Top",
+    "album": null,
+    "durationMs": null,
+    "artistMbid": null,
+    "albumMbid": null,
+    "trackMbid": null
+  },
+  "playedAt": 1797819000000,
+  "source": "unknown"
+}
