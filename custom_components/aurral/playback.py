@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from typing import Any
 import uuid
 
@@ -11,6 +12,7 @@ from .api import AurralError, InvalidInput, clean_text, validate_library_id
 from .const import DOMAIN, MEDIA_ID_PREFIX
 from .coordinator import AurralData
 from .player import PlayerError
+from .speakers import QueueTrack
 
 ENQUEUE_COMMANDS = {"play": "play_queue", "replace": "play_queue", "next": "queue_next", "add": "add_to_queue"}
 
@@ -36,33 +38,46 @@ def parse_media_id(media_id: str) -> tuple[int, int | None]:
     raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_media_id")
 
 
-def _connect_track(item: dict[str, Any], album: dict[str, Any], album_id: int) -> dict[str, Any] | None:
-    """Build a player channel track from a library album track."""
-    stream = item.get("streamPath")
-    expected = "/library/file-stream/"
-    if not isinstance(stream, str) or not stream.startswith(expected) or len(stream) > 200:
-        return None
-    try:
-        track_id = validate_library_id(item.get("id"))
-        title = clean_text(item.get("title")) or "Unknown track"
-        artist = clean_text(album.get("artistName")) or "Unknown artist"
-        album_title = clean_text(album.get("title")) or "Unknown album"
-    except InvalidInput:
-        return None
-    length = item.get("length")
+def _library_tracks(items: list[dict[str, Any]], album: dict[str, Any], album_id: int) -> list[QueueTrack]:
+    """Playable tracks of a library album, in album order."""
+    items = sorted(items, key=lambda t: (t.get("discNumber") or 1, t.get("trackNumber") or 0))
+    tracks = []
+    for item in items:
+        stream = item.get("streamPath")
+        if not isinstance(stream, str) or not stream.startswith("/library/"):
+            continue
+        try:
+            track_id = validate_library_id(item.get("id"))
+            title = clean_text(item.get("title")) or "Unknown track"
+            artist = clean_text(album.get("artistName")) or "Unknown artist"
+            album_title = clean_text(album.get("title")) or "Unknown album"
+        except InvalidInput:
+            continue
+        length = item.get("length")
+        duration = (
+            length / 1000
+            if isinstance(length, (int, float)) and not isinstance(length, bool) and length > 0
+            else None
+        )
+        tracks.append(QueueTrack(album_id, track_id, title, artist, album_title, duration))
+    return tracks
+
+
+def _connect_track(track: QueueTrack) -> dict[str, Any]:
+    """Build a player channel track for an Aurral player."""
     return {
         "entryId": f"ha:{uuid.uuid4().hex}",
-        "id": str(track_id),
-        "title": title,
-        "artist": artist,
-        "album": album_title,
-        "src": stream,
-        "artwork": f"/library/albums/{album_id}/cover",
+        "id": str(track.track_id),
+        "title": track.title,
+        "artist": track.artist,
+        "album": track.album,
+        "src": f"/library/file-stream/{track.album_id}/{track.track_id}",
+        "artwork": track.artwork,
         "artworkSource": "album",
-        "durationMs": length if isinstance(length, (int, float)) and not isinstance(length, bool) else None,
+        "durationMs": int(track.duration * 1000) if track.duration else None,
         "recordHistory": True,
-        "libraryTrackId": track_id,
-        "libraryAlbumId": album_id,
+        "libraryTrackId": track.track_id,
+        "libraryAlbumId": track.album_id,
     }
 
 
@@ -74,10 +89,10 @@ async def async_play(
     enqueue: str = "replace",
     shuffle: bool = False,
 ) -> None:
-    """Play an album, or one track of it, on the followed player."""
-    if data.player is None:
+    """Play an album, or one track of it, on the speaker or Aurral player in use."""
+    on_speaker = data.speakers.target is not None
+    if not on_speaker and data.player is None:
         raise HomeAssistantError(translation_domain=DOMAIN, translation_key="live_control_off")
-    command_type = ENQUEUE_COMMANDS.get(enqueue, "play_queue")
     try:
         album = await data.client.album(album_id)
         items = await data.client.album_tracks(album_id)
@@ -85,13 +100,18 @@ async def async_play(
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="request_failed"
         ) from err
-    items.sort(key=lambda t: (t.get("discNumber") or 1, t.get("trackNumber") or 0))
-    tracks = [t for t in (_connect_track(item, album, album_id) for item in items) if t]
+    tracks = _library_tracks(items, album, album_id)
     if track_id is not None:
-        tracks = [t for t in tracks if t["libraryTrackId"] == track_id]
+        tracks = [t for t in tracks if t.track_id == track_id]
     if not tracks:
         raise HomeAssistantError(translation_domain=DOMAIN, translation_key="nothing_playable")
-    command: dict[str, Any] = {"type": command_type, "tracks": tracks}
+    if on_speaker:
+        if shuffle:
+            random.shuffle(tracks)
+        await data.speakers.async_enqueue(tracks, enqueue)
+        return
+    command_type = ENQUEUE_COMMANDS.get(enqueue, "play_queue")
+    command: dict[str, Any] = {"type": command_type, "tracks": [_connect_track(t) for t in tracks]}
     if command_type == "play_queue" and shuffle:
         command["shuffle"] = True
     await async_send(data, command)

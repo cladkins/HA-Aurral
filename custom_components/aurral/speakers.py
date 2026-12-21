@@ -1,0 +1,421 @@
+"""Play an Aurral queue on a Home Assistant media player.
+
+Home Assistant speakers play one URL at a time, so this module owns the queue:
+it hands the speaker one signed stream URL per track, watches the speaker's
+state, and starts the next track when one ends. It also keeps Aurral's saved
+play queue and listening history in step.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import timedelta
+import logging
+import time
+from typing import Any
+from urllib.parse import quote, urlencode
+
+from homeassistant.components.http.auth import async_sign_path
+from homeassistant.components.media_player import (
+    ATTR_MEDIA_CONTENT_ID,
+    ATTR_MEDIA_CONTENT_TYPE,
+    ATTR_MEDIA_EXTRA,
+    DOMAIN as MEDIA_PLAYER_DOMAIN,
+    MediaPlayerEntityFeature,
+    MediaType,
+)
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_SUPPORTED_FEATURES, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.network import NoURLAvailableError, get_url
+
+from .api import STREAM_FORMATS, AurralClient, AurralError, InvalidInput, library_stream_path, validate_library_id
+from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
+
+URL_LIFETIME = timedelta(hours=12)
+END_MARGIN_SECONDS = 8.0
+START_GRACE_SECONDS = 6.0
+PLAY_COUNTS_AFTER = 0.5
+MAX_QUEUE = 1000
+ENDED_STATES = {"idle", "off", "standby", "paused"}
+
+
+@dataclass(frozen=True)
+class QueueTrack:
+    """One library track in the speaker queue."""
+
+    album_id: int
+    track_id: int
+    title: str
+    artist: str
+    album: str
+    duration: float | None
+
+    @property
+    def stream_path(self) -> str:
+        return library_stream_path(self.album_id, self.track_id)
+
+    @property
+    def artwork(self) -> str:
+        return f"/library/albums/{self.album_id}/cover"
+
+    @classmethod
+    def from_saved(cls, raw: Any) -> QueueTrack | None:
+        """Build a track from an entry of Aurral's saved play queue."""
+        if not isinstance(raw, dict):
+            return None
+        try:
+            album_id = validate_library_id(raw.get("libraryAlbumId"))
+            track_id = validate_library_id(raw.get("libraryTrackId"))
+        except InvalidInput:
+            return None
+        duration = raw.get("durationMs")
+
+        def text(key: str, fallback: str) -> str:
+            value = raw.get(key)
+            return value[:300] if isinstance(value, str) and value else fallback
+
+        return cls(
+            album_id=album_id,
+            track_id=track_id,
+            title=text("title", "Unknown track"),
+            artist=text("artist", "Unknown artist"),
+            album=text("album", "Unknown album"),
+            duration=duration / 1000
+            if isinstance(duration, (int, float)) and not isinstance(duration, bool) and duration > 0
+            else None,
+        )
+
+
+class SpeakerSession:
+    """The queue and playback state for one Aurral account on HA speakers."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry_id: str,
+        client: AurralClient,
+        stream_format: str,
+        on_update: Callable[[], None],
+    ) -> None:
+        self.hass = hass
+        self.entry_id = entry_id
+        self.client = client
+        self.stream_format = stream_format if stream_format in STREAM_FORMATS else "original"
+        self._on_update = on_update
+        self.target: str | None = None
+        self.queue: list[QueueTrack] = []
+        self.index = 0
+        self.active = False
+        self._unsub: CALLBACK_TYPE | None = None
+        self._started = False
+        self._playing_since: float | None = None
+        self._played = 0.0
+        self._counted = False
+        self._grace_until = 0.0
+
+    # ----- state -------------------------------------------------------------
+
+    @property
+    def current(self) -> QueueTrack | None:
+        return self.queue[self.index] if 0 <= self.index < len(self.queue) else None
+
+    @property
+    def target_state(self) -> State | None:
+        return self.hass.states.get(self.target) if self.target else None
+
+    def target_supports(self, feature: MediaPlayerEntityFeature) -> bool:
+        state = self.target_state
+        return bool(state and int(state.attributes.get(ATTR_SUPPORTED_FEATURES, 0)) & feature)
+
+    @property
+    def elapsed(self) -> float:
+        """Seconds of the current track heard so far, by our own clock."""
+        running = time.monotonic() - self._playing_since if self._playing_since is not None else 0.0
+        return self._played + running
+
+    # ----- target ------------------------------------------------------------
+
+    async def async_set_target(self, entity_id: str | None) -> None:
+        """Follow a speaker, or none. Playback on the old speaker stops."""
+        if entity_id == self.target:
+            return
+        if self.target and self.active:
+            await self._call("media_stop", quiet=True)
+        if self._unsub:
+            self._unsub()
+            self._unsub = None
+        self.target = entity_id
+        self.active = False
+        self._reset_clock()
+        if entity_id:
+            self._unsub = async_track_state_change_event(self.hass, [entity_id], self._target_changed)
+        self._on_update()
+
+    async def async_close(self) -> None:
+        if self._unsub:
+            self._unsub()
+            self._unsub = None
+
+    # ----- queue -------------------------------------------------------------
+
+    async def async_enqueue(self, tracks: list[QueueTrack], mode: str) -> None:
+        """Apply a play request: replace, play, next, or add."""
+        if not self.target:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_speaker")
+        if not tracks:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="nothing_playable")
+        if mode in ("next", "add") and self.queue:
+            at = self.index + 1 if mode == "next" else len(self.queue)
+            self.queue[at:at] = tracks
+            del self.queue[MAX_QUEUE:]
+            await self._save_queue()
+            self._on_update()
+            if not self.active:
+                await self._play_index(self.index if self.current else 0)
+            return
+        self.queue = tracks[:MAX_QUEUE]
+        await self._play_index(0)
+
+    def load_saved(self, saved: dict[str, Any] | None) -> bool:
+        """Adopt Aurral's saved queue when ours is empty. Return True if loaded."""
+        if self.queue or not saved:
+            return bool(self.queue)
+        raw, index = saved.get("tracks"), saved.get("currentIndex")
+        if not isinstance(raw, list):
+            return False
+        tracks: list[QueueTrack] = []
+        current = 0
+        for position, item in enumerate(raw[:MAX_QUEUE]):
+            track = QueueTrack.from_saved(item)
+            if track is None:
+                continue
+            if position == index:
+                current = len(tracks)
+            tracks.append(track)
+        self.queue, self.index = tracks, current
+        return bool(tracks)
+
+    # ----- transport ---------------------------------------------------------
+
+    async def async_play(self) -> None:
+        if not self.target:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_speaker")
+        if self.active and self._started:
+            await self._call("media_play")
+            return
+        if not self.current:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="nothing_playable")
+        await self._play_index(self.index)
+
+    async def async_pause(self) -> None:
+        await self._call("media_pause")
+        await self._save_queue()
+
+    async def async_next(self) -> None:
+        self._count_play_if_due()
+        if self.index + 1 < len(self.queue):
+            await self._play_index(self.index + 1)
+        else:
+            await self._finish()
+
+    async def async_previous(self) -> None:
+        self._count_play_if_due()
+        restart = self.elapsed > 5 or self.index == 0
+        await self._play_index(self.index if restart else self.index - 1)
+
+    async def async_seek(self, position: float) -> None:
+        await self._call("media_seek", seek_position=max(0.0, float(position)))
+        self._played = max(0.0, float(position))
+        if self._playing_since is not None:
+            self._playing_since = time.monotonic()
+
+    async def async_set_volume(self, volume: float) -> None:
+        await self._call("volume_set", volume_level=min(1.0, max(0.0, float(volume))))
+
+    async def async_mute(self, mute: bool) -> None:
+        await self._call("volume_mute", is_volume_muted=bool(mute))
+
+    # ----- internals ---------------------------------------------------------
+
+    def _reset_clock(self) -> None:
+        self._started = False
+        self._playing_since = None
+        self._played = 0.0
+        self._counted = False
+
+    def _signed(self, path: str) -> str:
+        try:
+            base = get_url(self.hass, allow_cloud=False, prefer_external=False)
+        except NoURLAvailableError as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_ha_url") from err
+        return base + async_sign_path(self.hass, path, URL_LIFETIME, use_content_user=True)
+
+    def stream_url(self, track: QueueTrack) -> str:
+        """A signed, expiring Home Assistant URL for the track. No Aurral secret is in it."""
+        path = f"/api/aurral/stream/{quote(self.entry_id, safe='')}/{track.album_id}/{track.track_id}"
+        if self.stream_format != "original":
+            path += "?" + urlencode({"format": self.stream_format})
+        return self._signed(path)
+
+    def artwork_url(self, track: QueueTrack) -> str:
+        query = urlencode({"path": track.artwork})
+        return self._signed(f"/api/aurral/image/{quote(self.entry_id, safe='')}?{query}")
+
+    async def _play_index(self, index: int) -> None:
+        self.index = index
+        track = self.current
+        if track is None or not self.target:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="nothing_playable")
+        self._reset_clock()
+        self.active = True
+        # A speaker often reports idle for a moment while it loads the next URL.
+        self._grace_until = time.monotonic() + START_GRACE_SECONDS
+        artwork = self.artwork_url(track)
+        await self._call(
+            "play_media",
+            **{
+                ATTR_MEDIA_CONTENT_ID: self.stream_url(track),
+                ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
+                ATTR_MEDIA_EXTRA: {
+                    "title": track.title,
+                    "thumb": artwork,
+                    "metadata": {
+                        "metadataType": 3,
+                        "title": track.title,
+                        "artist": track.artist,
+                        "albumName": track.album,
+                        "images": [{"url": artwork}],
+                    },
+                },
+            },
+        )
+        self._on_update()
+        self.hass.async_create_task(self._report_start(track), eager_start=False)
+
+    async def _finish(self) -> None:
+        """The queue ran out, or playback was stopped."""
+        if self.active:
+            await self._call("media_stop", quiet=True)
+        self.active = False
+        self._reset_clock()
+        self._on_update()
+
+    async def _call(self, service: str, quiet: bool = False, **data: Any) -> None:
+        if not self.target:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_speaker")
+        try:
+            await self.hass.services.async_call(
+                MEDIA_PLAYER_DOMAIN, service, {ATTR_ENTITY_ID: self.target, **data}, blocking=True
+            )
+        except HomeAssistantError:
+            if not quiet:
+                raise
+        except Exception as err:  # noqa: BLE001 - a speaker integration failed
+            if quiet:
+                return
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="speaker_failed") from err
+
+    def _fields(self, track: QueueTrack) -> dict[str, Any]:
+        return {
+            "trackId": str(track.track_id),
+            "title": track.title,
+            "artist": track.artist,
+            "album": track.album,
+            "albumId": track.album_id,
+            "durationMs": int(track.duration * 1000) if track.duration else None,
+        }
+
+    async def _report_start(self, track: QueueTrack) -> None:
+        await self._save_queue()
+        try:
+            await self.client.now_playing({**self._fields(track), "streamPath": track.stream_path})
+        except AurralError as err:
+            _LOGGER.debug("Aurral now playing update failed: %s", type(err).__name__)
+
+    async def _save_queue(self) -> None:
+        if not self.queue:
+            return
+        state = self.target_state
+        name = state.name if state else "speaker"
+        try:
+            await self.client.save_play_queue(
+                [track.stream_path for track in self.queue],
+                self.index,
+                int(self.elapsed * 1000),
+                f"Home Assistant: {name}",
+            )
+        except (AurralError, InvalidInput) as err:
+            _LOGGER.debug("Aurral play queue save failed: %s", type(err).__name__)
+
+    def _count_play_if_due(self, ended: bool = False) -> None:
+        """Record a play once, after half the track or at its natural end."""
+        track = self.current
+        if track is None or self._counted or not self._started:
+            return
+        enough = ended or (track.duration and self.elapsed >= track.duration * PLAY_COUNTS_AFTER)
+        if not enough:
+            return
+        self._counted = True
+        fields = {**self._fields(track), "playedAt": int(time.time() * 1000), "source": "home-assistant"}
+
+        async def send() -> None:
+            try:
+                await self.client.record_play(fields)
+            except AurralError as err:
+                _LOGGER.debug("Aurral play record failed: %s", type(err).__name__)
+
+        self.hass.async_create_task(send(), eager_start=False)
+
+    @callback
+    def _target_changed(self, event: Event[EventStateChangedData]) -> None:
+        new = event.data["new_state"]
+        if not self.active or new is None:
+            self._on_update()
+            return
+        now = time.monotonic()
+        if new.state in ("playing", "buffering"):
+            if new.state == "playing":
+                self._started = True
+                if self._playing_since is None:
+                    self._playing_since = now
+        else:
+            if self._playing_since is not None:
+                self._played += now - self._playing_since
+                self._playing_since = None
+            if now < self._grace_until:
+                pass
+            elif self._started and new.state in ENDED_STATES and self._track_finished(new):
+                self._count_play_if_due(ended=True)
+                self.hass.async_create_task(self._advance(), eager_start=False)
+            elif self._started and new.state in ("idle", "off", "standby", STATE_UNAVAILABLE, STATE_UNKNOWN):
+                # Stopped from the speaker itself, mid-track. Keep the queue, stop driving.
+                self._count_play_if_due()
+                self.active = False
+                self._reset_clock()
+        self._on_update()
+
+    def _track_finished(self, state: State) -> bool:
+        track = self.current
+        if track is None:
+            return False
+        if not track.duration:
+            return state.state != "paused"
+        return self.elapsed >= track.duration - END_MARGIN_SECONDS
+
+    async def _advance(self) -> None:
+        try:
+            if self.index + 1 < len(self.queue):
+                await self._play_index(self.index + 1)
+            else:
+                self.active = False
+                self._reset_clock()
+                self._on_update()
+        except HomeAssistantError as err:
+            _LOGGER.warning("Aurral could not start the next track on %s: %s", self.target, err)
+            self.active = False
+            self._on_update()

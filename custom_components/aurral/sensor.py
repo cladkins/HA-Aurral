@@ -49,6 +49,8 @@ class QueueLengthSensor(_AurralSensor):
 
     @property
     def native_value(self) -> int:
+        if self._data.speakers.target is not None:
+            return len(self._data.speakers.queue)
         player = self._data.player
         if player is not None and player.state is not None:
             return len(player.state.queue)

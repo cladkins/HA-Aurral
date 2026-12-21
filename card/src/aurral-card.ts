@@ -219,14 +219,18 @@ export class AurralCard extends LitElement {
   }
 
   private _renderDevices(stateObj: StateObj): TemplateResult | typeof nothing {
-    if (!this._config?.show_devices || stateObj.attributes.live_control !== true) return nothing;
+    if (!this._config?.show_devices) return nothing;
     const list = stateObj.attributes.source_list;
     const devices = Array.isArray(list) ? list.filter((d): d is string => typeof d === "string") : [];
     const current = typeof stateObj.attributes.source === "string" ? stateObj.attributes.source : "";
     if (!devices.length) {
-      return html`<div class="device-row"><span class="device none">${icon(ICON.speaker)} Open Aurral on a device to play</span></div>`;
+      const hint =
+        stateObj.attributes.live_control === true
+          ? "Open Aurral on a device, or add speakers in the Aurral integration options"
+          : "Add speakers in the Aurral integration options";
+      return html`<div class="device-row"><span class="device none">${icon(ICON.speaker)} ${hint}</span></div>`;
     }
-    const canPick = this._supports(FEATURE.SELECT_SOURCE) && devices.length > 1;
+    const canPick = this._supports(FEATURE.SELECT_SOURCE) && (devices.length > 1 || !current);
     return html`<div class="device-row">
         <button
           class="device"
@@ -428,12 +432,7 @@ export class AurralCard extends LitElement {
     const playing = stateObj.state === "playing";
     const live = this._supports(FEATURE.PLAY) || this._supports(FEATURE.PAUSE);
     const volume = Number(attrs.volume_level);
-    const idleText =
-      attrs.live_control === false
-        ? "Live control is off"
-        : typeof attrs.source === "string"
-          ? "Nothing playing"
-          : "No Aurral player open";
+    const idleText = typeof attrs.source === "string" ? "Nothing playing" : "Pick a playback device";
     return html`<div class="now">
         ${picture
           ? html`<img class="cover" src=${picture} alt="" />`

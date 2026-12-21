@@ -26,13 +26,18 @@ from .const import (
     CARD_URL_BASE,
     CONF_API_KEY,
     CONF_PASSWORD,
+    CONF_SPEAKERS,
+    CONF_STREAM_FORMAT,
     CONF_URL,
+    DEFAULT_STREAM_FORMAT,
     DOMAIN,
 )
 from .coordinator import AurralConfigEntry, AurralCoordinator, AurralData
 from .image_view import AurralImageView
 from .player import PlayerConnection
 from .services import async_register_services
+from .speakers import SpeakerSession
+from .stream_view import AurralStreamView
 
 PLATFORMS = [Platform.MEDIA_PLAYER, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -42,6 +47,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register services, the artwork view, and the dashboard card."""
     async_register_services(hass)
     hass.http.register_view(AurralImageView())
+    hass.http.register_view(AurralStreamView())
     card = Path(__file__).parent / "frontend" / CARD_FILENAME
     if card.is_file():
         integration = await async_get_integration(hass, DOMAIN)
@@ -79,7 +85,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: AurralConfigEntry) -> bo
 
     coordinator = AurralCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
-    data = AurralData(client=client, coordinator=coordinator, username=user["username"])
+    speakers = SpeakerSession(
+        hass,
+        entry.entry_id,
+        client,
+        entry.options.get(CONF_STREAM_FORMAT, DEFAULT_STREAM_FORMAT),
+        coordinator.async_update_listeners,
+    )
+    entry.async_on_unload(speakers.async_close)
+    data = AurralData(
+        client=client,
+        coordinator=coordinator,
+        username=user["username"],
+        speakers=speakers,
+        speaker_entities=tuple(
+            entity_id
+            for entity_id in entry.options.get(CONF_SPEAKERS, [])
+            if isinstance(entity_id, str) and entity_id.startswith("media_player.")
+        ),
+    )
 
     if password := entry.data.get(CONF_PASSWORD):
 

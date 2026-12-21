@@ -78,6 +78,13 @@
         "next": "Play next",
         "add": "Add to the end"
       }
+    },
+    "stream_format": {
+      "options": {
+        "original": "Original file",
+        "mp3": "MP3, converted by Aurral",
+        "flac": "FLAC, converted by Aurral"
+      }
     }
   },
   "services": {
@@ -210,7 +217,7 @@
       "message": "The Aurral account lacks permission for this."
     },
     "live_control_off": {
-      "message": "Live playback control is off. Add the account password to the Aurral integration."
+      "message": "Nothing to play on. Pick a Home Assistant speaker, or add the Aurral username and password to control an open Aurral player."
     },
     "not_connected": {
       "message": "The live connection to Aurral is down."
@@ -226,6 +233,31 @@
     },
     "nothing_playable": {
       "message": "Nothing playable was found in the library for this request."
+    },
+    "no_speaker": {
+      "message": "No speaker is selected. Pick a playback device first."
+    },
+    "no_ha_url": {
+      "message": "Home Assistant has no address a speaker can reach. Set the local network address under Settings, System, Network."
+    },
+    "speaker_failed": {
+      "message": "The speaker refused the request."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Aurral speakers",
+        "description": "Pick the Home Assistant media players Aurral is allowed to play on. They show up as playback devices on the Aurral media player and card.",
+        "data": {
+          "speakers": "Speakers",
+          "stream_format": "Stream format"
+        },
+        "data_description": {
+          "speakers": "Any media player that plays a web address works, including Music Assistant players.",
+          "stream_format": "Original sends the file as stored. Pick MP3 or FLAC when a speaker cannot play your files. MP3 streams cannot seek."
+        }
+      }
     }
   }
 }
