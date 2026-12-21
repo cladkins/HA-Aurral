@@ -182,7 +182,7 @@ entity: media_player.aurral_homeassistant
 
 The card opens on **Now playing**:
 
-- **Device chips** along the top. Tap a chip to move playback to that speaker or open Aurral player. The chip in use is highlighted.
+- **Device chips** along the top. Tap a chip to move playback to that speaker or open Aurral player. The chip in use is highlighted. Between two Home Assistant speakers the music moves with you: the old speaker stops, and the new one takes over the same song at the same position. Paused music stays paused and resumes on the new speaker when you press Play. A speaker without seek support starts the song over.
 - **Cover art** across the full width, with the title, album, and artist under it.
 - **Progress bar.** Tap it to seek.
 - **Controls** in one row: shuffle, previous, play or pause, next, repeat.
@@ -239,7 +239,7 @@ Browsers and wall tablet apps keep copies of dashboard files. After an update, t
 ### Known limits
 
 - **Speaker playback is one track at a time.** Home Assistant starts each track when the last one ends, so there is a short gap between tracks and no crossfade.
-- **Track end is detected from the speaker's state.** A speaker that reports its state late or wrongly can skip late or stop at the end of a track. Stopping a speaker from its own app mid-track stops the queue and keeps it. Press Play to start that track again.
+- **Track end is detected from the speaker's state.** A speaker that reports its state late or wrongly can skip late or stop at the end of a track. Some speakers, Music Assistant players among them, stay "playing" at the end of a song. The integration then moves on when the speaker reports a position back at the start, or 10 seconds after the song's length as a last resort. Each play request also asks a speaker with its own queue to replace that queue. Stopping a speaker from its own app mid-track stops the queue and keeps it. Press Play to start that track again.
 - **Repeat is offered on speakers only.** Open Aurral players offer shuffle. Aurral's player channel has no way to set a repeat mode directly.
 - **A signed stream address works for 12 hours** for anyone on your network who sees it. It covers one track.
 - **Open Aurral players are one account.** The integration sees only Aurral players signed in to the account it uses. Tablets signed in to a different Aurral account are invisible to it.
