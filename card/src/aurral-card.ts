@@ -13,6 +13,8 @@ const FEATURE = {
   PLAY_MEDIA: 512,
   SELECT_SOURCE: 2048,
   PLAY: 16384,
+  SHUFFLE_SET: 32768,
+  REPEAT_SET: 262144,
 } as const;
 
 const ICON = {
@@ -28,6 +30,11 @@ const ICON = {
   close:
     "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
   note: "M12,3V12.26C11.5,12.09 11,12 10.5,12C8,12 6,14 6,16.5C6,19 8,21 10.5,21C13,21 15,19 15,16.5V6H19V3H12Z",
+  shuffle:
+    "M14.83,13.41L13.42,14.82L16.55,17.95L14.5,20H20V14.5L17.96,16.54L14.83,13.41M14.5,4L16.54,6.04L4,18.59L5.41,20L17.96,7.46L20,9.5V4M10.59,9.17L5.41,4L4,5.41L9.17,10.58L10.59,9.17Z",
+  repeat: "M17,17H7V14L3,18L7,22V19H19V13H17M7,7H17V10L21,6L17,2V5H5V11H7V7Z",
+  repeatOne:
+    "M13,15V9H12L10,10V11H11.5V15M17,17H7V14L3,18L7,22V19H19V13H17M7,7H17V10L21,6L17,2V5H5V11H7V7Z",
   speaker:
     "M12,12A3,3 0 0,0 9,15A3,3 0 0,0 12,18A3,3 0 0,0 15,15A3,3 0 0,0 12,12M12,20A5,5 0 0,1 7,15A5,5 0 0,1 12,10A5,5 0 0,1 17,15A5,5 0 0,1 12,20M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8C10.89,8 10,7.1 10,6C10,4.89 10.89,4 12,4M17,2H7C5.89,2 5,2.89 5,4V20A2,2 0 0,0 7,22H17A2,2 0 0,0 19,20V4C19,2.89 18.1,2 17,2Z",
   volume:
@@ -432,6 +439,7 @@ export class AurralCard extends LitElement {
     const playing = stateObj.state === "playing";
     const live = this._supports(FEATURE.PLAY) || this._supports(FEATURE.PAUSE);
     const volume = Number(attrs.volume_level);
+    const repeat = attrs.repeat === "all" || attrs.repeat === "one" ? attrs.repeat : "off";
     const idleText = typeof attrs.source === "string" ? "Nothing playing" : "Pick a playback device";
     return html`<div class="now">
         ${picture
@@ -440,33 +448,55 @@ export class AurralCard extends LitElement {
         <div class="meta">
           <div class="track">${title || idleText}</div>
           <div class="sub">${title ? sub : ""}</div>
-          ${live
-            ? html`<div class="controls">
-                <button
-                  aria-label="Previous"
-                  ?disabled=${!this._supports(FEATURE.PREVIOUS)}
-                  @click=${() => this._player("media_previous_track")}
-                >
-                  ${icon(ICON.previous)}
-                </button>
-                <button
-                  class="main"
-                  aria-label=${playing ? "Pause" : "Play"}
-                  @click=${() => this._player(playing ? "media_pause" : "media_play")}
-                >
-                  ${icon(playing ? ICON.pause : ICON.play)}
-                </button>
-                <button
-                  aria-label="Next"
-                  ?disabled=${!this._supports(FEATURE.NEXT)}
-                  @click=${() => this._player("media_next_track")}
-                >
-                  ${icon(ICON.next)}
-                </button>
-              </div>`
-            : nothing}
         </div>
       </div>
+      ${live
+        ? html`<div class="controls">
+            ${this._supports(FEATURE.SHUFFLE_SET)
+              ? html`<button
+                  class="toggle ${attrs.shuffle === true ? "on" : ""}"
+                  aria-label="Shuffle"
+                  aria-pressed=${attrs.shuffle === true ? "true" : "false"}
+                  @click=${() => this._player("shuffle_set", { shuffle: attrs.shuffle !== true })}
+                >
+                  ${icon(ICON.shuffle)}
+                </button>`
+              : nothing}
+            <button
+              aria-label="Previous"
+              ?disabled=${!this._supports(FEATURE.PREVIOUS)}
+              @click=${() => this._player("media_previous_track")}
+            >
+              ${icon(ICON.previous)}
+            </button>
+            <button
+              class="main"
+              aria-label=${playing ? "Pause" : "Play"}
+              @click=${() => this._player(playing ? "media_pause" : "media_play")}
+            >
+              ${icon(playing ? ICON.pause : ICON.play)}
+            </button>
+            <button
+              aria-label="Next"
+              ?disabled=${!this._supports(FEATURE.NEXT)}
+              @click=${() => this._player("media_next_track")}
+            >
+              ${icon(ICON.next)}
+            </button>
+            ${this._supports(FEATURE.REPEAT_SET)
+              ? html`<button
+                  class="toggle ${repeat !== "off" ? "on" : ""}"
+                  aria-label=${`Repeat: ${repeat}`}
+                  @click=${() =>
+                    this._player("repeat_set", {
+                      repeat: repeat === "off" ? "all" : repeat === "all" ? "one" : "off",
+                    })}
+                >
+                  ${icon(repeat === "one" ? ICON.repeatOne : ICON.repeat)}
+                </button>`
+              : nothing}
+          </div>`
+        : nothing}
       ${title && duration > 0
         ? html`<div class="progress-row">
             <span>${formatTime(position)}</span>
@@ -652,10 +682,18 @@ export class AurralCard extends LitElement {
     .secondary-text {
       color: var(--secondary-text-color);
     }
+    .controls .toggle {
+      background: none;
+      color: var(--secondary-text-color);
+    }
+    .controls .toggle.on {
+      color: var(--primary-color);
+      background: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
+    }
     .controls {
       display: flex;
-      gap: 12px;
-      margin-top: 8px;
+      justify-content: center;
+      gap: clamp(6px, 3%, 20px);
       align-items: center;
     }
     .controls .main {

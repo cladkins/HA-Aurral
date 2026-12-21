@@ -89,7 +89,8 @@ How it works:
 - The speaker gets a Home Assistant address signed for that one track. The address expires after 12 hours. Home Assistant fetches the audio from Aurral with the API key and relays it, so no Aurral key, password, or session ever reaches a speaker.
 - Aurral stays in step. Home Assistant saves the queue and position to Aurral's play queue, shares what is playing, and records a play in your Aurral history after half a track or at its end.
 - With nothing queued, Play picks up Aurral's saved queue.
-- Pause, play, next, previous, and the queue work on every speaker. Seek and volume work when the speaker supports them.
+- Pause, play, next, previous, shuffle, repeat, and the queue work on every speaker. Seek and volume work when the speaker supports them.
+- The chosen playback device, shuffle, and repeat are remembered across Home Assistant restarts.
 
 The **Stream format** option sends the original file by default. Choose MP3 or FLAC when a speaker cannot play your files. Aurral does the conversion. MP3 streams cannot seek.
 
@@ -119,8 +120,7 @@ Search results that are in the library get Play and Add to queue buttons. Other 
 
 - **Speaker playback is one track at a time.** Home Assistant starts each track when the last one ends, so there is a short gap between tracks and no crossfade.
 - **Track end is detected from the speaker's state.** A speaker that reports its state late or wrongly can skip late or stop at the end of a track. Stopping a speaker from its own app mid-track stops the queue and keeps it. Press Play to start that track again.
-- **Shuffle and repeat are not offered on speakers.** Shuffle works when you start an album with the shuffle option.
-- **The playback device choice is not saved.** After a Home Assistant restart, pick the speaker again.
+- **Repeat is offered on speakers only.** Open Aurral players offer shuffle. Aurral's player channel has no way to set a repeat mode directly.
 - **A signed stream address works for 12 hours** for anyone on your network who sees it. It covers one track.
 - **Open Aurral players are one account.** The integration sees only Aurral players signed in to the account it uses. Tablets signed in to a different Aurral account are invisible to it.
 - **The live player channel is not part of Aurral's documented API.** Aurral may change it in any release. The integration checks every message and falls back to the saved play queue when something does not match.

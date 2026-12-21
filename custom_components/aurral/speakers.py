@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
+import random
 import time
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -111,12 +112,15 @@ class SpeakerSession:
         self.queue: list[QueueTrack] = []
         self.index = 0
         self.active = False
+        self.shuffle = False
+        self.repeat = "off"
         self._unsub: CALLBACK_TYPE | None = None
         self._started = False
         self._playing_since: float | None = None
         self._played = 0.0
         self._counted = False
         self._grace_until = 0.0
+        self._order: dict[int, int] = {}
 
     # ----- state -------------------------------------------------------------
 
@@ -173,13 +177,43 @@ class SpeakerSession:
             at = self.index + 1 if mode == "next" else len(self.queue)
             self.queue[at:at] = tracks
             del self.queue[MAX_QUEUE:]
+            self._remember_order()
             await self._save_queue()
             self._on_update()
             if not self.active:
                 await self._play_index(self.index if self.current else 0)
             return
         self.queue = tracks[:MAX_QUEUE]
+        self.index = 0
+        self._remember_order()
+        if self.shuffle:
+            self._shuffle_upcoming()
         await self._play_index(0)
+
+    def set_shuffle(self, enabled: bool) -> None:
+        """Shuffle or restore the tracks after the current one."""
+        self.shuffle = bool(enabled)
+        if self.shuffle:
+            self._shuffle_upcoming()
+        else:
+            # Back to album order: by album, then by the order the library gave.
+            upcoming = self.queue[self.index + 1 :]
+            upcoming.sort(key=lambda track: self._order.get(id(track), 0))
+            self.queue[self.index + 1 :] = upcoming
+        self._on_update()
+        self.hass.async_create_task(self._save_queue(), eager_start=False)
+
+    def set_repeat(self, mode: str) -> None:
+        self.repeat = mode if mode in ("off", "all", "one") else "off"
+        self._on_update()
+
+    def _remember_order(self) -> None:
+        self._order = {id(track): position for position, track in enumerate(self.queue)}
+
+    def _shuffle_upcoming(self) -> None:
+        upcoming = self.queue[self.index + 1 :]
+        random.shuffle(upcoming)
+        self.queue[self.index + 1 :] = upcoming
 
     def load_saved(self, saved: dict[str, Any] | None) -> bool:
         """Adopt Aurral's saved queue when ours is empty. Return True if loaded."""
@@ -198,6 +232,9 @@ class SpeakerSession:
                 current = len(tracks)
             tracks.append(track)
         self.queue, self.index = tracks, current
+        self._remember_order()
+        if self.shuffle:
+            self._shuffle_upcoming()
         return bool(tracks)
 
     # ----- transport ---------------------------------------------------------
@@ -220,6 +257,8 @@ class SpeakerSession:
         self._count_play_if_due()
         if self.index + 1 < len(self.queue):
             await self._play_index(self.index + 1)
+        elif self.repeat == "all" and self.queue:
+            await self._play_index(0)
         else:
             await self._finish()
 
@@ -409,8 +448,12 @@ class SpeakerSession:
 
     async def _advance(self) -> None:
         try:
-            if self.index + 1 < len(self.queue):
+            if self.repeat == "one" and self.current:
+                await self._play_index(self.index)
+            elif self.index + 1 < len(self.queue):
                 await self._play_index(self.index + 1)
+            elif self.repeat == "all" and self.queue:
+                await self._play_index(0)
             else:
                 self.active = False
                 self._reset_clock()

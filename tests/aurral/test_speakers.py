@@ -99,7 +99,8 @@ async def rig(hass: HomeAssistant, aurral: FakeAurral, request: pytest.FixtureRe
     if live:
         await wait_for(lambda: hass.states.get(PLAYER).state == "playing")
     yield entry, speaker
-    await hass.config_entries.async_unload(entry.entry_id)
+    if hass.config_entries.async_get_entry(entry.entry_id) is not None:
+        await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
 
@@ -306,3 +307,53 @@ async def test_mp3_format_option_and_options_flow(hass: HomeAssistant, aurral: F
     assert aurral.stream_requests[-1][3] == {"format": "mp3"}
     assert (await client.get(path.replace("format=mp3", "format=exe"))).status in (400, 401)
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_shuffle_and_repeat_on_a_speaker(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    speaker.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    features = hass.states.get(PLAYER).attributes["supported_features"]
+    assert features & MediaPlayerEntityFeature.SHUFFLE_SET and features & MediaPlayerEntityFeature.REPEAT_SET
+
+    await _call(hass, "repeat_set", repeat="one")
+    assert hass.states.get(PLAYER).attributes["repeat"] == "one"
+    session._grace_until = 0
+    session._played = 189.0
+    speaker.set(MediaPlayerState.IDLE)
+    await wait_for(lambda: len(speaker.urls) == 2)
+    assert "/57/119?" in speaker.urls[-1], "repeat one plays the same track again"
+
+    await _call(hass, "repeat_set", repeat="all")
+    await _call(hass, "media_next_track")
+    assert "/57/120?" in speaker.urls[-1]
+    await _call(hass, "media_next_track")
+    assert "/57/119?" in speaker.urls[-1] and session.active, "repeat all wraps to the first track"
+
+    await _call(hass, "shuffle_set", shuffle=True)
+    assert hass.states.get(PLAYER).attributes["shuffle"] is True
+    assert session.queue[0].track_id == 119 and sorted(t.track_id for t in session.queue) == [119, 120]
+    await _call(hass, "shuffle_set", shuffle=False)
+    assert [t.track_id for t in session.queue] == [119, 120]
+
+
+async def test_choices_survive_a_restart(hass: HomeAssistant, aurral: FakeAurral, rig: Any, hass_storage: dict[str, Any]) -> None:
+    entry, speaker = rig
+    await _call(hass, "select_source", source="Kitchen")
+    await _call(hass, "repeat_set", repeat="all")
+    await _call(hass, "shuffle_set", shuffle=True)
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass_storage[f"aurral.{entry.entry_id}"]["data"] == {"speaker": SPEAKER, "device": None, "shuffle": True, "repeat": "all"}
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(PLAYER)
+    assert state.attributes["source"] == "Kitchen" and state.attributes["repeat"] == "all" and state.attributes["shuffle"] is True
+
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert f"aurral.{entry.entry_id}" not in hass_storage

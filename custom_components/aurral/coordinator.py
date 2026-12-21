@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import AurralAuthError, AurralClient, AurralError
@@ -66,6 +67,20 @@ class AurralData:
     speakers: SpeakerSession
     speaker_entities: tuple[str, ...] = ()
     player: PlayerConnection | None = None
+    store: Store[dict[str, Any]] | None = None
+
+    async def async_save_choices(self) -> None:
+        """Remember the playback device, shuffle, and repeat across restarts."""
+        if self.store is None:
+            return
+        await self.store.async_save(
+            {
+                "speaker": self.speakers.target,
+                "device": self.player.preferred_device if self.player else None,
+                "shuffle": self.speakers.shuffle,
+                "repeat": self.speakers.repeat,
+            }
+        )
 
 
 type AurralConfigEntry = ConfigEntry[AurralData]
