@@ -170,20 +170,33 @@ Playing them:
 
 ### Dashboard card
 
-The integration serves the card itself. No dashboard resource is needed. Edit a dashboard, choose **Add card**, and pick **Aurral**. The visual editor asks for the Aurral media player and lets you hide search, the volume slider, the device picker, the queue button, the library button, or the playlists button.
+The integration serves the card itself. No dashboard resource is needed. Edit a dashboard, choose **Add card**, and pick **Aurral**.
 
 ```yaml
 type: custom:aurral-card
 entity: media_player.aurral_homeassistant
 ```
 
-The card shows which Aurral player it controls. With more than one Aurral player open on the account, tap the device name to pick another. Play, pause, volume, and anything you start from search then go to that player.
+The card opens on **Now playing**:
 
-Tap **Queue** to see what plays next. Tap a song's play button to jump to it, or the cross to remove it. The list follows the device in use: a speaker's queue or an open Aurral player's. With no device chosen, it shows Aurral's saved queue, read-only. Long queues show 100 songs around the current one.
+- **Device chips** along the top. Tap a chip to move playback to that speaker or open Aurral player. The chip in use is highlighted.
+- **Cover art** across the full width, with the title, album, and artist under it.
+- **Progress bar.** Tap it to seek.
+- **Controls** in one row: shuffle, previous, play or pause, next, repeat.
+- **Volume** as a wide bar.
 
-Tap **Library** to browse albums by cover. Tap a cover to play the album on the device in use. The card editor sets the album order: Aurral's default, recently played, most played, newest release, or random.
+**Function buttons** along the bottom switch what the card shows:
 
-Search results that are in the library get Play and Add to queue buttons. Other songs and albums get an Add to library button, which asks Aurral to download them. An album needs MusicBrainz IDs in the search result to be added, so a few albums show no button.
+- **Search.** Songs and albums in the library get Play and Add to queue. Other songs and albums get Add to library, which asks Aurral to download them. An album needs MusicBrainz IDs in the search result to be added, so a few albums show no button.
+- **Library.** Albums by cover. Tap a cover to play the album.
+- **Playlists.** Play or shuffle a playlist.
+- **Queue.** What plays next. Tap a song's play button to jump to it, or the cross to remove it. With no device chosen, it shows Aurral's saved queue, read-only. Long queues show 100 songs around the current one.
+
+Away from Now playing, a small strip at the top keeps the current song and a play or pause button in view.
+
+The visual editor picks the Aurral media player, sets the library album order, and hides any of the device chips, the volume bar, or the Search, Library, Playlists, and Queue buttons.
+
+The layout takes its cues from the Mediocre Media Player Cards project by Anton T. Adamsen. No code from that project is used.
 
 ### Known limits
 

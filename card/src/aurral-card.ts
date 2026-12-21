@@ -2,6 +2,8 @@ import { LitElement, html, css, nothing, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
 const CARD_TYPE = "aurral-card";
+
+type View = "home" | "search" | "library" | "playlists" | "queue";
 const DOMAIN = "aurral";
 
 const FEATURE = {
@@ -32,6 +34,8 @@ const ICON = {
   note: "M12,3V12.26C11.5,12.09 11,12 10.5,12C8,12 6,14 6,16.5C6,19 8,21 10.5,21C13,21 15,19 15,16.5V6H19V3H12Z",
   album:
     "M12,11A1,1 0 0,0 11,12A1,1 0 0,0 12,13A1,1 0 0,0 13,12A1,1 0 0,0 12,11M12,16.5C9.5,16.5 7.5,14.5 7.5,12C7.5,9.5 9.5,7.5 12,7.5C14.5,7.5 16.5,9.5 16.5,12C16.5,14.5 14.5,16.5 12,16.5M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z",
+  home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
+  playlistPlay: "M19,9H2V11H19V9M19,5H2V7H19V5M2,15H15V13H2V15M17,13V19L22,16L17,13Z",
   queueList:
     "M15,6H3V8H15V6M15,10H3V12H15V10M3,16H11V14H3V16M17,6V14.18C16.69,14.07 16.35,14 16,14A3,3 0 0,0 13,17A3,3 0 0,0 16,20A3,3 0 0,0 19,17V8H22V6H17Z",
   shuffle:
@@ -176,17 +180,14 @@ export class AurralCard extends LitElement {
   @state() private _error = "";
   @state() private _status: Record<string, RowStatus> = {};
   @state() private _images: Record<string, string> = {};
-  @state() private _devicesOpen = false;
-  @state() private _queueOpen = false;
+  @state() private _view: View = "home";
   @state() private _queue?: QueueResponse;
   private _queueSignature?: string;
   private _queueSeq = 0;
-  @state() private _libraryOpen = false;
   @state() private _albums: LibraryAlbum[] = [];
   @state() private _libraryMore = false;
   @state() private _libraryLoading = false;
   private _libraryPage = 0;
-  @state() private _playlistsOpen = false;
   @state() private _playlists?: PlaylistRow[];
   @state() private _playlistsLoading = false;
   private _timer?: number;
@@ -228,12 +229,12 @@ export class AurralCard extends LitElement {
         ({
           entity: "Aurral player",
           title: "Title (optional)",
-          show_search: "Show search and add to library",
-          show_volume: "Show volume slider",
-          show_devices: "Show the playback device picker",
-          show_queue: "Show the queue button",
-          show_library: "Show the library button",
-          show_playlists: "Show the playlists button",
+          show_search: "Show the Search button",
+          show_volume: "Show the volume slider",
+          show_devices: "Show the playback device chips",
+          show_queue: "Show the Queue button",
+          show_library: "Show the Library button",
+          show_playlists: "Show the Playlists button",
           library_sort: "Library album order",
         })[schema.name],
     };
@@ -255,7 +256,8 @@ export class AurralCard extends LitElement {
     this._albums = [];
     this._libraryPage = 0;
     this._libraryMore = false;
-    if (this._libraryOpen) void this._loadLibrary(true);
+    if (this._view === "library") void this._loadLibrary(true);
+    if (this._view !== "home" && !this._tabs().some((tab) => tab.view === this._view)) this._view = "home";
   }
 
   getCardSize(): number {
@@ -326,45 +328,38 @@ export class AurralCard extends LitElement {
         stateObj.attributes.live_control === true
           ? "Open Aurral on a device, or add speakers in the Aurral integration options"
           : "Add speakers in the Aurral integration options";
-      return html`<div class="device-row"><span class="device none">${icon(ICON.speaker)} ${hint}</span></div>`;
+      return html`<div class="hint">${icon(ICON.speaker)}<span>${hint}</span></div>`;
     }
-    const canPick = this._supports(FEATURE.SELECT_SOURCE) && (devices.length > 1 || !current);
-    return html`<div class="device-row">
-        <button
-          class="device"
-          aria-label="Playback device"
-          aria-expanded=${this._devicesOpen ? "true" : "false"}
-          ?disabled=${!canPick}
-          @click=${() => (this._devicesOpen = !this._devicesOpen)}
-        >
-          ${icon(ICON.speaker)}
-          <span>${current || "Pick a device"}</span>
-        </button>
-      </div>
-      ${this._devicesOpen && canPick
-        ? html`<ul class="devices" role="listbox" aria-label="Playback devices">
-            ${devices.map(
-              (name) =>
-                html`<li>
-                  <button
-                    class="device-option ${name === current ? "selected" : ""}"
-                    role="option"
-                    aria-selected=${name === current ? "true" : "false"}
-                    @click=${() => this._selectDevice(name)}
-                  >
-                    ${icon(name === current ? ICON.check : ICON.speaker)}
-                    <span>${name}</span>
-                  </button>
-                </li>`,
-            )}
-          </ul>`
-        : nothing}`;
+    const canPick = this._supports(FEATURE.SELECT_SOURCE);
+    return html`<div class="chips" role="listbox" aria-label="Playback devices">
+      ${devices.map(
+        (name) =>
+          html`<button
+            class="chip ${name === current ? "selected" : ""}"
+            role="option"
+            aria-selected=${name === current ? "true" : "false"}
+            ?disabled=${!canPick || name === current}
+            @click=${() => this._selectDevice(name)}
+          >
+            ${icon(name === current ? ICON.check : ICON.speaker)}
+            <span>${name}</span>
+          </button>`,
+      )}
+    </div>`;
+  }
+
+  private _setView(view: View): void {
+    this._view = view;
+    this._error = "";
+    if (view === "queue") void this._loadQueue();
+    if (view === "library" && !this._albums.length) void this._loadLibrary(true);
+    if (view === "playlists") void this._loadPlaylists();
   }
 
   protected override updated(): void {
     // Reload the open queue whenever the integration reports that it changed.
     const signature = this._stateObj?.attributes.queue_signature;
-    if (this._queueOpen && typeof signature === "string" && signature !== this._queueSignature) {
+    if (this._view === "queue" && typeof signature === "string" && signature !== this._queueSignature) {
       void this._loadQueue();
     }
   }
@@ -392,11 +387,6 @@ export class AurralCard extends LitElement {
     }
   }
 
-  private _toggleQueue(): void {
-    this._queueOpen = !this._queueOpen;
-    if (this._queueOpen) void this._loadQueue();
-  }
-
   private async _queueAction(service: string, index: number): Promise<void> {
     if (!this.hass) return;
     try {
@@ -413,19 +403,7 @@ export class AurralCard extends LitElement {
   private _renderQueue(): TemplateResult | typeof nothing {
     if (!this._config?.show_queue) return nothing;
     const queue = this._queue;
-    const count = this._queueOpen && queue ? ` (${queue.total})` : "";
-    return html`<div class="device-row">
-        <button
-          class="device"
-          aria-label="Queue"
-          aria-expanded=${this._queueOpen ? "true" : "false"}
-          @click=${this._toggleQueue}
-        >
-          ${icon(ICON.queueList)}
-          <span>Queue${count}</span>
-        </button>
-      </div>
-      ${this._queueOpen && queue
+    return html`${this._view === "queue" && queue
         ? queue.tracks.length
           ? html`<ul class="results queue">
               ${queue.tracks.map(
@@ -469,7 +447,6 @@ export class AurralCard extends LitElement {
   }
 
   private async _selectDevice(name: string): Promise<void> {
-    this._devicesOpen = false;
     await this._player("select_source", { source: name });
   }
 
@@ -646,27 +623,11 @@ export class AurralCard extends LitElement {
     }
   }
 
-  private _togglePlaylists(): void {
-    this._playlistsOpen = !this._playlistsOpen;
-    if (this._playlistsOpen) void this._loadPlaylists();
-  }
-
   private _renderPlaylists(): TemplateResult | typeof nothing {
     if (!this._config?.show_playlists) return nothing;
     const canPlay = this._supports(FEATURE.PLAY_MEDIA);
     const rows = this._playlists;
-    return html`<div class="device-row">
-        <button
-          class="device"
-          aria-label="Playlists"
-          aria-expanded=${this._playlistsOpen ? "true" : "false"}
-          @click=${this._togglePlaylists}
-        >
-          ${icon(ICON.queue)}
-          <span>Playlists</span>
-        </button>
-      </div>
-      ${this._playlistsOpen
+    return html`${this._view === "playlists"
         ? this._playlistsLoading && !rows
           ? html`<div class="empty">Loading…</div>`
           : rows && rows.length
@@ -701,26 +662,10 @@ export class AurralCard extends LitElement {
         : nothing}`;
   }
 
-  private _toggleLibrary(): void {
-    this._libraryOpen = !this._libraryOpen;
-    if (this._libraryOpen && !this._albums.length) void this._loadLibrary(true);
-  }
-
   private _renderLibrary(): TemplateResult | typeof nothing {
     if (!this._config?.show_library) return nothing;
     const canPlay = this._supports(FEATURE.PLAY_MEDIA);
-    return html`<div class="device-row">
-        <button
-          class="device"
-          aria-label="Library"
-          aria-expanded=${this._libraryOpen ? "true" : "false"}
-          @click=${this._toggleLibrary}
-        >
-          ${icon(ICON.album)}
-          <span>Library</span>
-        </button>
-      </div>
-      ${this._libraryOpen
+    return html`${this._view === "library"
         ? html`${!canPlay && this._albums.length
               ? html`<div class="empty">Pick a playback device to play an album</div>`
               : nothing}
@@ -808,95 +753,96 @@ export class AurralCard extends LitElement {
     </ul>`;
   }
 
-  private _renderPlayer(stateObj: StateObj): TemplateResult {
+  private _renderControls(stateObj: StateObj): TemplateResult | typeof nothing {
+    const attrs = stateObj.attributes;
+    if (!this._supports(FEATURE.PLAY) && !this._supports(FEATURE.PAUSE)) return nothing;
+    const playing = stateObj.state === "playing";
+    const repeat = attrs.repeat === "all" || attrs.repeat === "one" ? attrs.repeat : "off";
+    const canShuffle = this._supports(FEATURE.SHUFFLE_SET);
+    const canRepeat = this._supports(FEATURE.REPEAT_SET);
+    return html`<div class="controls">
+      <button
+        class="toggle ${attrs.shuffle === true ? "on" : ""}"
+        aria-label="Shuffle"
+        aria-pressed=${attrs.shuffle === true ? "true" : "false"}
+        ?disabled=${!canShuffle}
+        @click=${() => this._player("shuffle_set", { shuffle: attrs.shuffle !== true })}
+      >
+        ${icon(ICON.shuffle)}
+      </button>
+      <button
+        class="skip"
+        aria-label="Previous"
+        ?disabled=${!this._supports(FEATURE.PREVIOUS)}
+        @click=${() => this._player("media_previous_track")}
+      >
+        ${icon(ICON.previous)}
+      </button>
+      <button
+        class="main"
+        aria-label=${playing ? "Pause" : "Play"}
+        @click=${() => this._player(playing ? "media_pause" : "media_play")}
+      >
+        ${icon(playing ? ICON.pause : ICON.play)}
+      </button>
+      <button
+        class="skip"
+        aria-label="Next"
+        ?disabled=${!this._supports(FEATURE.NEXT)}
+        @click=${() => this._player("media_next_track")}
+      >
+        ${icon(ICON.next)}
+      </button>
+      <button
+        class="toggle ${repeat !== "off" ? "on" : ""}"
+        aria-label=${`Repeat: ${repeat}`}
+        ?disabled=${!canRepeat}
+        @click=${() =>
+          this._player("repeat_set", { repeat: repeat === "off" ? "all" : repeat === "all" ? "one" : "off" })}
+      >
+        ${icon(repeat === "one" ? ICON.repeatOne : ICON.repeat)}
+      </button>
+    </div>`;
+  }
+
+  private _renderHome(stateObj: StateObj): TemplateResult {
     const attrs = stateObj.attributes;
     const title = typeof attrs.media_title === "string" ? attrs.media_title : "";
-    const sub = [attrs.media_artist, attrs.media_album_name].filter((v) => typeof v === "string" && v).join(" · ");
+    const sub = [attrs.media_album_name, attrs.media_artist].filter((v) => typeof v === "string" && v).join(" • ");
     const picture = typeof attrs.entity_picture === "string" ? attrs.entity_picture : "";
     const duration = Number(attrs.media_duration) || 0;
     const position = currentPosition(stateObj, this._now);
-    const playing = stateObj.state === "playing";
-    const live = this._supports(FEATURE.PLAY) || this._supports(FEATURE.PAUSE);
     const volume = Number(attrs.volume_level);
-    const repeat = attrs.repeat === "all" || attrs.repeat === "one" ? attrs.repeat : "off";
     const idleText = typeof attrs.source === "string" ? "Nothing playing" : "Pick a playback device";
-    return html`<div class="now">
-        ${picture
-          ? html`<img class="cover" src=${picture} alt="" />`
-          : html`<div class="cover placeholder">${icon(ICON.note)}</div>`}
-        <div class="meta">
-          <div class="track">${title || idleText}</div>
-          <div class="sub">${title ? sub : ""}</div>
+    return html`${this._renderDevices(stateObj)}
+      ${picture
+        ? html`<img class="cover" src=${picture} alt="" />`
+        : html`<div class="cover placeholder">${icon(ICON.note)}</div>`}
+      <div class="titles">
+        <div class="track">${title || idleText}</div>
+        <div class="sub">${title ? sub : ""}</div>
+      </div>
+      <div class="progress-block">
+        <div
+          class="progress ${this._supports(FEATURE.SEEK) ? "seekable" : ""}"
+          role="slider"
+          aria-label="Position"
+          aria-valuemin="0"
+          aria-valuemax=${Math.round(duration)}
+          aria-valuenow=${Math.round(position)}
+          @click=${this._seek}
+        >
+          <div class="bar">
+            <div class="fill" style="width:${duration > 0 ? (position / duration) * 100 : 0}%"></div>
+          </div>
+        </div>
+        <div class="times">
+          <span>${title && duration > 0 ? formatTime(position) : ""}</span>
+          <span class="where">${typeof attrs.source === "string" ? attrs.source : ""}</span>
+          <span>${title && duration > 0 ? formatTime(duration) : ""}</span>
         </div>
       </div>
-      ${live
-        ? html`<div class="controls">
-            ${this._supports(FEATURE.SHUFFLE_SET)
-              ? html`<button
-                  class="toggle ${attrs.shuffle === true ? "on" : ""}"
-                  aria-label="Shuffle"
-                  aria-pressed=${attrs.shuffle === true ? "true" : "false"}
-                  @click=${() => this._player("shuffle_set", { shuffle: attrs.shuffle !== true })}
-                >
-                  ${icon(ICON.shuffle)}
-                </button>`
-              : nothing}
-            <button
-              aria-label="Previous"
-              ?disabled=${!this._supports(FEATURE.PREVIOUS)}
-              @click=${() => this._player("media_previous_track")}
-            >
-              ${icon(ICON.previous)}
-            </button>
-            <button
-              class="main"
-              aria-label=${playing ? "Pause" : "Play"}
-              @click=${() => this._player(playing ? "media_pause" : "media_play")}
-            >
-              ${icon(playing ? ICON.pause : ICON.play)}
-            </button>
-            <button
-              aria-label="Next"
-              ?disabled=${!this._supports(FEATURE.NEXT)}
-              @click=${() => this._player("media_next_track")}
-            >
-              ${icon(ICON.next)}
-            </button>
-            ${this._supports(FEATURE.REPEAT_SET)
-              ? html`<button
-                  class="toggle ${repeat !== "off" ? "on" : ""}"
-                  aria-label=${`Repeat: ${repeat}`}
-                  @click=${() =>
-                    this._player("repeat_set", {
-                      repeat: repeat === "off" ? "all" : repeat === "all" ? "one" : "off",
-                    })}
-                >
-                  ${icon(repeat === "one" ? ICON.repeatOne : ICON.repeat)}
-                </button>`
-              : nothing}
-          </div>`
-        : nothing}
-      ${title && duration > 0
-        ? html`<div class="progress-row">
-            <span>${formatTime(position)}</span>
-            <div
-              class="progress ${this._supports(FEATURE.SEEK) ? "seekable" : ""}"
-              role="slider"
-              aria-label="Position"
-              aria-valuemin="0"
-              aria-valuemax=${Math.round(duration)}
-              aria-valuenow=${Math.round(position)}
-              @click=${this._seek}
-            >
-              <div class="bar"><div class="fill" style="width:${(position / duration) * 100}%"></div></div>
-            </div>
-            <span>${formatTime(duration)}</span>
-          </div>`
-        : nothing}
-      ${this._renderDevices(stateObj)}
-      ${this._renderQueue()}
-      ${this._renderLibrary()}
-      ${this._renderPlaylists()}
+      ${this._renderControls(stateObj)}
       ${this._config?.show_volume && this._supports(FEATURE.VOLUME_SET) && Number.isFinite(volume)
         ? html`<label class="volume">
             ${icon(ICON.volume)}
@@ -906,12 +852,95 @@ export class AurralCard extends LitElement {
               max="1"
               step="0.02"
               aria-label="Volume"
+              style="--level:${Math.round(volume * 100)}%"
               .value=${String(volume)}
+              @input=${(event: Event) =>
+                (event.target as HTMLElement).style.setProperty(
+                  "--level",
+                  `${Math.round(Number((event.target as HTMLInputElement).value) * 100)}%`,
+                )}
               @change=${(event: Event) =>
                 this._player("volume_set", { volume_level: Number((event.target as HTMLInputElement).value) })}
             />
           </label>`
         : nothing}`;
+  }
+
+  /** A small now-playing strip, shown above the search, library, playlist and queue views. */
+  private _renderMini(stateObj: StateObj): TemplateResult {
+    const attrs = stateObj.attributes;
+    const title = typeof attrs.media_title === "string" ? attrs.media_title : "";
+    const artist = typeof attrs.media_artist === "string" ? attrs.media_artist : "";
+    const picture = typeof attrs.entity_picture === "string" ? attrs.entity_picture : "";
+    const playing = stateObj.state === "playing";
+    const live = this._supports(FEATURE.PLAY) || this._supports(FEATURE.PAUSE);
+    return html`<div class="mini">
+      ${picture
+        ? html`<img class="thumb" src=${picture} alt="" />`
+        : html`<div class="thumb placeholder">${icon(ICON.note)}</div>`}
+      <div class="text">
+        <div class="primary-text">${title || "Nothing playing"}</div>
+        <div class="secondary-text">${title ? artist : typeof attrs.source === "string" ? attrs.source : ""}</div>
+      </div>
+      ${live
+        ? html`<button
+            class="action primary"
+            aria-label=${playing ? "Pause" : "Play"}
+            @click=${() => this._player(playing ? "media_pause" : "media_play")}
+          >
+            ${icon(playing ? ICON.pause : ICON.play)}
+          </button>`
+        : nothing}
+    </div>`;
+  }
+
+  private _renderSearch(): TemplateResult {
+    return html`<form class="search" @submit=${this._search}>
+        <input
+          type="search"
+          enterkeyhint="search"
+          autocomplete="off"
+          placeholder="Search songs to play or add"
+          aria-label="Search Aurral"
+          maxlength="200"
+          .value=${this._query}
+          @input=${(event: Event) => (this._query = (event.target as HTMLInputElement).value)}
+        />
+        ${this._results || this._query
+          ? html`<button type="button" aria-label="Clear" @click=${this._clear}>${icon(ICON.close)}</button>`
+          : nothing}
+        <button type="submit" class="primary" aria-label="Search" ?disabled=${this._searching}>
+          ${icon(ICON.search)}
+        </button>
+      </form>
+      ${this._searching ? html`<div class="empty">Searching…</div>` : this._renderResults()}`;
+  }
+
+  private _tabs(): Array<{ view: View; label: string; path: string }> {
+    const config = this._config!;
+    const tabs: Array<{ view: View; label: string; path: string; show: boolean }> = [
+      { view: "home", label: "Now playing", path: ICON.home, show: true },
+      { view: "search", label: "Search", path: ICON.search, show: config.show_search !== false },
+      { view: "library", label: "Library", path: ICON.album, show: config.show_library !== false },
+      { view: "playlists", label: "Playlists", path: ICON.queueList, show: config.show_playlists !== false },
+      { view: "queue", label: "Queue", path: ICON.playlistPlay, show: config.show_queue !== false },
+    ];
+    return tabs.filter((tab) => tab.show);
+  }
+
+  private _renderView(stateObj: StateObj): TemplateResult | typeof nothing {
+    switch (this._view) {
+      case "search":
+        return this._renderSearch();
+      case "library":
+        return this._renderLibrary();
+      case "playlists":
+        return this._renderPlaylists();
+      case "queue":
+        return this._renderQueue();
+      default:
+        return this._renderHome(stateObj);
+    }
   }
 
   protected override render(): TemplateResult | typeof nothing {
@@ -920,43 +949,48 @@ export class AurralCard extends LitElement {
     if (!stateObj) {
       return html`<ha-card><div class="empty">Entity ${this._config.entity} was not found</div></ha-card>`;
     }
+    const tabs = this._tabs();
+    const view = tabs.some((tab) => tab.view === this._view) ? this._view : "home";
+    const heading = tabs.find((tab) => tab.view === view)?.label ?? "";
     return html`<ha-card .header=${this._config.title || undefined}>
-      <div class="content">
+      <div class="content ${view}">
         ${stateObj.state === "unavailable"
           ? html`<div class="empty">Aurral is unavailable</div>`
-          : this._renderPlayer(stateObj)}
-        ${this._config.show_search
-          ? html`<form class="search" @submit=${this._search}>
-                <input
-                  type="search"
-                  enterkeyhint="search"
-                  autocomplete="off"
-                  placeholder="Search songs to play or add"
-                  aria-label="Search Aurral"
-                  maxlength="200"
-                  .value=${this._query}
-                  @input=${(event: Event) => (this._query = (event.target as HTMLInputElement).value)}
-                />
-                ${this._results || this._query
-                  ? html`<button type="button" aria-label="Clear" @click=${this._clear}>${icon(ICON.close)}</button>`
-                  : nothing}
-                <button type="submit" class="primary" aria-label="Search" ?disabled=${this._searching}>
-                  ${icon(ICON.search)}
-                </button>
-              </form>
-              ${this._searching ? html`<div class="empty">Searching…</div>` : this._renderResults()}`
-          : nothing}
+          : view === "home"
+            ? this._renderHome(stateObj)
+            : html`${this._renderMini(stateObj)}
+                <h3 class="heading">${heading}</h3>
+                <div class="pane">${this._renderView(stateObj)}</div>`}
         ${this._error ? html`<div class="message" role="alert">${this._error}</div>` : nothing}
       </div>
+      ${tabs.length > 1
+        ? html`<nav class="footer" aria-label="Aurral views">
+            ${tabs.map(
+              (tab) =>
+                html`<button
+                  class="tab ${tab.view === view ? "active" : ""}"
+                  aria-label=${tab.label}
+                  aria-current=${tab.view === view ? "page" : "false"}
+                  @click=${() => this._setView(tab.view)}
+                >
+                  ${icon(tab.path)}
+                </button>`,
+            )}
+          </nav>`
+        : nothing}
     </ha-card>`;
   }
 
   static override styles = css`
     :host {
       --aurral-touch: 56px;
+      --aurral-soft: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
+    }
+    ha-card {
+      overflow: hidden;
     }
     .content {
-      padding: 16px;
+      padding: 16px 16px 12px;
       display: flex;
       flex-direction: column;
       gap: 14px;
@@ -966,11 +1000,12 @@ export class AurralCard extends LitElement {
       height: 28px;
       fill: currentColor;
       display: block;
+      flex: none;
     }
     button {
       font: inherit;
       color: var(--primary-text-color);
-      background: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
+      background: var(--aurral-soft);
       border: none;
       border-radius: 50%;
       width: var(--aurral-touch);
@@ -992,11 +1027,10 @@ export class AurralCard extends LitElement {
       outline-offset: 2px;
     }
     button[disabled] {
-      opacity: 0.4;
+      opacity: 0.35;
       cursor: default;
     }
-    button.primary,
-    button.main {
+    button.primary {
       background: var(--primary-color);
       color: var(--text-primary-color, #fff);
     }
@@ -1017,18 +1051,50 @@ export class AurralCard extends LitElement {
         opacity: 0.3;
       }
     }
-    .now {
+
+    /* Playback device chips */
+    .chips {
       display: flex;
-      gap: 16px;
-      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin: 0 -16px;
+      padding: 0 16px;
     }
+    .chips::-webkit-scrollbar {
+      display: none;
+    }
+    .chip {
+      width: auto;
+      border-radius: 28px;
+      padding: 0 18px 0 14px;
+      gap: 8px;
+      white-space: nowrap;
+    }
+    .chip svg {
+      width: 20px;
+      height: 20px;
+    }
+    .chip.selected,
+    .chip.selected[disabled] {
+      background: var(--primary-color);
+      color: var(--text-primary-color, #fff);
+      opacity: 1;
+    }
+    .hint {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--secondary-text-color);
+    }
+
+    /* Now playing */
     .cover {
-      width: 128px;
-      height: 128px;
-      border-radius: 12px;
+      width: 100%;
+      aspect-ratio: 1;
+      border-radius: 14px;
       object-fit: cover;
-      flex: none;
-      background: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
+      background: linear-gradient(135deg, var(--primary-color), var(--accent-color, var(--primary-color)));
     }
     .placeholder {
       display: flex;
@@ -1036,21 +1102,26 @@ export class AurralCard extends LitElement {
       justify-content: center;
       color: var(--secondary-text-color);
     }
-    .cover.placeholder svg {
-      width: 56px;
-      height: 56px;
+    .cover.placeholder {
+      color: var(--text-primary-color, #fff);
     }
-    .meta {
+    .cover.placeholder svg {
+      width: 30%;
+      height: 30%;
+      opacity: 0.85;
+    }
+    .titles {
+      text-align: center;
       min-width: 0;
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
     }
     .track {
-      font-size: 1.3em;
-      font-weight: 600;
-      line-height: 1.25;
+      font-size: 1.35em;
+      font-weight: 700;
+      line-height: 1.3;
+    }
+    .sub {
+      margin-top: 4px;
+      min-height: 1.3em;
     }
     .track,
     .sub,
@@ -1064,39 +1135,8 @@ export class AurralCard extends LitElement {
     .secondary-text {
       color: var(--secondary-text-color);
     }
-    .controls .toggle {
-      background: none;
-      color: var(--secondary-text-color);
-    }
-    .controls .toggle.on {
-      color: var(--primary-color);
-      background: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
-    }
-    .controls {
-      display: flex;
-      justify-content: center;
-      gap: clamp(6px, 3%, 20px);
-      align-items: center;
-    }
-    .controls .main {
-      width: 68px;
-      height: 68px;
-    }
-    .controls .main svg {
-      width: 36px;
-      height: 36px;
-    }
-    .progress-row {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-variant-numeric: tabular-nums;
-      color: var(--secondary-text-color);
-      font-size: 0.9em;
-    }
     .progress {
-      flex: 1;
-      height: 32px;
+      height: 24px;
       display: flex;
       align-items: center;
     }
@@ -1105,94 +1145,211 @@ export class AurralCard extends LitElement {
     }
     .bar {
       width: 100%;
-      height: 6px;
+      height: 5px;
       border-radius: 3px;
       background: var(--divider-color, rgba(127, 127, 127, 0.3));
       overflow: hidden;
     }
     .fill {
       height: 100%;
-      background: var(--primary-color);
+      background: var(--primary-text-color);
+      opacity: 0.75;
+    }
+    .times {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 8px;
+      font-variant-numeric: tabular-nums;
+      color: var(--secondary-text-color);
+      font-size: 0.9em;
+      min-height: 1.3em;
+    }
+    .times span:last-child {
+      text-align: right;
+    }
+    .where {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 50vw;
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px;
+    }
+    .controls button {
+      background: none;
+    }
+    .controls .toggle {
+      color: var(--secondary-text-color);
+    }
+    .controls .toggle svg {
+      width: 24px;
+      height: 24px;
+    }
+    .controls .toggle.on {
+      color: var(--primary-color);
+      background: var(--aurral-soft);
+    }
+    .controls .skip svg {
+      width: 40px;
+      height: 40px;
+    }
+    .controls .main {
+      width: 76px;
+      height: 76px;
+      background: var(--primary-text-color);
+      color: var(--card-background-color, var(--ha-card-background, #1c1c1c));
+    }
+    .controls .main svg {
+      width: 40px;
+      height: 40px;
     }
     .volume {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 14px;
       color: var(--secondary-text-color);
+    }
+    .volume svg {
+      width: 22px;
+      height: 22px;
     }
     .volume input {
       flex: 1;
+      min-width: 0;
       height: 40px;
-      accent-color: var(--primary-color);
+      margin: 0;
+      -webkit-appearance: none;
+      appearance: none;
+      border-radius: 10px;
+      cursor: pointer;
+      background: linear-gradient(
+        to right,
+        var(--primary-color) var(--level, 0%),
+        var(--aurral-soft) var(--level, 0%)
+      );
     }
-    .device-row {
-      display: flex;
-    }
-    .device,
-    .device-option {
-      width: auto;
-      max-width: 100%;
-      height: var(--aurral-touch);
-      border-radius: 28px;
-      padding: 0 18px 0 14px;
-      gap: 10px;
-      justify-content: flex-start;
-    }
-    .device svg,
-    .device-option svg {
-      width: 22px;
+    .volume input::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 6px;
       height: 22px;
-      flex: none;
+      border-radius: 3px;
+      background: var(--card-background-color, #000);
+      box-shadow: 0 0 0 1px rgba(127, 127, 127, 0.4);
     }
-    .device span,
-    .device-option span {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+    .volume input::-moz-range-thumb {
+      width: 6px;
+      height: 22px;
+      border: none;
+      border-radius: 3px;
+      background: var(--card-background-color, #000);
     }
-    .device[disabled] {
-      opacity: 1;
-      background: none;
-      padding-left: 0;
-      color: var(--secondary-text-color);
-    }
-    .device.none {
-      display: inline-flex;
+
+    /* Search, library, playlists and queue views */
+    .mini {
+      display: flex;
       align-items: center;
-      background: none;
-      padding-left: 0;
-      color: var(--secondary-text-color);
+      gap: 12px;
     }
-    .devices {
+    .heading {
+      margin: 0;
+      font-size: 1.15em;
+      font-weight: 700;
+    }
+    .pane {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-height: 280px;
+      max-height: min(62vh, 640px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .search {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      background: var(--card-background-color, var(--ha-card-background, transparent));
+      padding-bottom: 4px;
+    }
+    .search input {
+      flex: 1;
+      min-width: 0;
+      height: var(--aurral-touch);
+      box-sizing: border-box;
+      padding: 0 20px;
+      font: inherit;
+      font-size: 1.05em;
+      color: var(--primary-text-color);
+      background: var(--aurral-soft);
+      border: none;
+      border-radius: 28px;
+    }
+    .results {
       list-style: none;
       margin: 0;
       padding: 0;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 4px;
     }
-    .devices li {
-      min-height: 0;
-      padding: 0;
+    li {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 64px;
+      padding: 4px 0;
     }
-    .device-option {
-      width: 100%;
-      height: var(--aurral-touch);
-      border-radius: 14px;
+    .thumb {
+      width: 56px;
+      height: 56px;
+      border-radius: 8px;
+      object-fit: cover;
+      flex: none;
+      background: var(--aurral-soft);
     }
-    .device-option.selected {
+    .text {
+      flex: 1;
+      min-width: 0;
+    }
+    .primary-text {
+      font-size: 1.05em;
+    }
+    .queue li.current .primary-text {
       color: var(--primary-color);
+      font-weight: 600;
+    }
+    .badge {
+      color: var(--secondary-text-color);
+      font-size: 0.85em;
+      white-space: nowrap;
+    }
+    .device-row {
+      display: flex;
     }
     .device-row.center {
       justify-content: center;
+    }
+    .device {
+      width: auto;
+      border-radius: 28px;
+      padding: 0 18px 0 14px;
+      gap: 10px;
+    }
+    .device svg {
+      width: 22px;
+      height: 22px;
     }
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
       gap: 12px;
-      max-height: 520px;
-      overflow-y: auto;
-      overscroll-behavior: contain;
     }
     .tile {
       width: auto;
@@ -1213,7 +1370,7 @@ export class AurralCard extends LitElement {
       aspect-ratio: 1;
       border-radius: 10px;
       object-fit: cover;
-      background: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
+      background: var(--aurral-soft);
       margin-bottom: 6px;
     }
     .tile-art svg {
@@ -1247,66 +1404,6 @@ export class AurralCard extends LitElement {
       background: none;
       color: var(--primary-text-color);
     }
-    .queue li.current .primary-text {
-      color: var(--primary-color);
-      font-weight: 600;
-    }
-    .search {
-      display: flex;
-      gap: 10px;
-      align-items: center;
-    }
-    .search input {
-      flex: 1;
-      min-width: 0;
-      height: var(--aurral-touch);
-      box-sizing: border-box;
-      padding: 0 20px;
-      font: inherit;
-      font-size: 1.05em;
-      color: var(--primary-text-color);
-      background: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
-      border: none;
-      border-radius: 28px;
-    }
-    .results {
-      list-style: none;
-      margin: 0;
-      padding: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      max-height: 420px;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-    }
-    li {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      min-height: 64px;
-      padding: 4px 0;
-    }
-    .thumb {
-      width: 56px;
-      height: 56px;
-      border-radius: 8px;
-      object-fit: cover;
-      flex: none;
-      background: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
-    }
-    .text {
-      flex: 1;
-      min-width: 0;
-    }
-    .primary-text {
-      font-size: 1.05em;
-    }
-    .badge {
-      color: var(--secondary-text-color);
-      font-size: 0.85em;
-      white-space: nowrap;
-    }
     .empty {
       color: var(--secondary-text-color);
       padding: 12px 0;
@@ -1314,14 +1411,26 @@ export class AurralCard extends LitElement {
     }
     .message {
       color: var(--error-color, #db4437);
+      text-align: center;
     }
-    @media (max-width: 420px) {
-      .cover {
-        width: 88px;
-        height: 88px;
-      }
+
+    /* Function buttons */
+    .footer {
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      padding: 8px 12px;
+      border-top: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
     }
-  `;
+    .tab {
+      background: none;
+      color: var(--secondary-text-color);
+    }
+    .tab.active {
+      background: var(--aurral-soft);
+      color: var(--primary-text-color);
+    }
+`;
 }
 
 declare global {
