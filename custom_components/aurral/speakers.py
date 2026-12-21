@@ -39,6 +39,8 @@ _LOGGER = logging.getLogger(__name__)
 
 URL_LIFETIME = timedelta(hours=12)
 END_MARGIN_SECONDS = 8.0
+# A saved position this close to the start is not worth a seek.
+RESUME_MIN_SECONDS = 5
 START_GRACE_SECONDS = 6.0
 PLAY_COUNTS_AFTER = 0.5
 MAX_QUEUE = 1000
@@ -137,6 +139,9 @@ class SpeakerSession:
         self._counted = False
         self._grace_until = 0.0
         self._order: dict[int, int] = {}
+        # Where Aurral's saved queue left off, and the seek still owed to the speaker.
+        self._resume_at = 0.0
+        self._seek_to = 0.0
 
     # ----- state -------------------------------------------------------------
 
@@ -176,7 +181,13 @@ class SpeakerSession:
             self._unsub = async_track_state_change_event(self.hass, [entity_id], self._target_changed)
         self._on_update()
 
+    async def async_save_position(self) -> None:
+        """Save the queue and position while a track is on, so a restart can resume."""
+        if self.active and self._started:
+            await self._save_queue()
+
     async def async_close(self) -> None:
+        await self.async_save_position()
         if self._unsub:
             self._unsub()
             self._unsub = None
@@ -251,10 +262,24 @@ class SpeakerSession:
                 current = len(tracks)
             tracks.append(track)
         self.queue, self.index = tracks, current
+        self._resume_at = self._resume_point(saved.get("positionMs"))
         self._remember_order()
         if self.shuffle:
             self._shuffle_upcoming()
         return bool(tracks)
+
+    def _resume_point(self, position_ms: Any) -> float:
+        """Seconds into the current track to resume at. Zero means start over."""
+        track = self.current
+        if track is None or isinstance(position_ms, bool) or not isinstance(position_ms, (int, float)):
+            return 0.0
+        seconds = position_ms / 1000
+        if seconds < RESUME_MIN_SECONDS:
+            return 0.0
+        # Close to the end there is nothing worth resuming.
+        if track.duration and seconds > track.duration - END_MARGIN_SECONDS - RESUME_MIN_SECONDS:
+            return 0.0
+        return float(seconds)
 
     # ----- transport ---------------------------------------------------------
 
@@ -266,7 +291,7 @@ class SpeakerSession:
             return
         if not self.current:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="nothing_playable")
-        await self._play_index(self.index)
+        await self._play_index(self.index, resume_at=self._resume_at)
 
     async def async_pause(self) -> None:
         await self._call("media_pause")
@@ -360,12 +385,16 @@ class SpeakerSession:
         query = urlencode({"path": track.artwork})
         return self._signed(f"/api/aurral/image/{quote(self.entry_id, safe='')}?{query}")
 
-    async def _play_index(self, index: int) -> None:
+    async def _play_index(self, index: int, resume_at: float = 0.0) -> None:
         self.index = index
         track = self.current
+        # The saved position belongs to one track, once.
+        self._resume_at = 0.0
         if track is None or not self.target:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="nothing_playable")
         self._reset_clock()
+        can_seek = self.target_supports(MediaPlayerEntityFeature.SEEK)
+        self._seek_to = resume_at if resume_at > 0 and can_seek else 0.0
         self.active = True
         # A speaker often reports idle for a moment while it loads the next URL.
         self._grace_until = time.monotonic() + START_GRACE_SECONDS
@@ -492,6 +521,10 @@ class SpeakerSession:
                 self._started = True
                 if self._playing_since is None:
                     self._playing_since = now
+                if self._seek_to:
+                    # The speaker has the stream now, so it can take the seek.
+                    position, self._seek_to = self._seek_to, 0.0
+                    self.hass.async_create_task(self._resume(position), eager_start=False)
         else:
             if self._playing_since is not None:
                 self._played += now - self._playing_since
@@ -506,6 +539,14 @@ class SpeakerSession:
                 self._count_play_if_due()
                 self.active = False
                 self._reset_clock()
+        self._on_update()
+
+    async def _resume(self, position: float) -> None:
+        try:
+            await self.async_seek(position)
+        except HomeAssistantError as err:
+            _LOGGER.debug("Aurral could not resume at %.0f s on %s: %s", position, self.target, type(err).__name__)
+            return
         self._on_update()
 
     def _track_finished(self, state: State) -> bool:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.media_player import (
@@ -271,6 +272,63 @@ async def test_play_with_empty_queue_resumes_aurrals_saved_queue(hass: HomeAssis
     assert hass.states.get(PLAYER).state == "idle"
     await _call(hass, "media_play")
     assert "/57/119?" in speaker.urls[-1] and len(_session(entry).queue) == 2
+    speaker.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    assert not any(c[0] == "seek" for c in speaker.calls), "a saved position of zero needs no seek"
+
+
+async def test_resume_picks_up_at_the_saved_position(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    aurral.saved_position_ms = 83_000
+    await entry.runtime_data.coordinator.async_refresh()
+    await _call(hass, "select_source", source="Kitchen")
+    await _call(hass, "media_play")
+    assert "/57/119?" in speaker.urls[-1]
+    assert not any(c[0] == "seek" for c in speaker.calls), "the seek waits for the speaker to play"
+    speaker.set(MediaPlayerState.PLAYING)
+    await wait_for(lambda: ("seek", 83.0) in speaker.calls)
+    assert 83.0 <= session.elapsed < 85.0
+    assert hass.states.get(PLAYER).attributes["media_position"] >= 83
+
+    # The position is used once. The next track, and a replay, start from zero.
+    await _call(hass, "media_next_track")
+    speaker.set(MediaPlayerState.IDLE)
+    speaker.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    assert [c for c in speaker.calls if c[0] == "seek"] == [("seek", 83.0)]
+
+
+@pytest.mark.parametrize("position_ms", [3_000, 185_000, -5, "83000", None, True])
+async def test_resume_ignores_a_useless_saved_position(
+    hass: HomeAssistant, aurral: FakeAurral, rig: Any, position_ms: Any
+) -> None:
+    entry, speaker = rig
+    aurral.saved_position_ms = position_ms
+    await entry.runtime_data.coordinator.async_refresh()
+    await _call(hass, "select_source", source="Kitchen")
+    await _call(hass, "media_play")
+    speaker.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    assert "/57/119?" in speaker.urls[-1] and not any(c[0] == "seek" for c in speaker.calls)
+
+
+async def test_position_is_saved_on_reload_and_on_shutdown(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    speaker.set(MediaPlayerState.PLAYING)
+    await wait_for(lambda: aurral.saved_queues)
+    session._played = 61.0
+    before = len(aurral.saved_queues)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await wait_for(lambda: len(aurral.saved_queues) > before)
+    assert 61_000 <= aurral.saved_queues[-1]["positionMs"] < 63_000 and aurral.saved_queues[-1]["current"] == 0
+    session._played = 90.0
+    before = len(aurral.saved_queues)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert len(aurral.saved_queues) == before + 1 and aurral.saved_queues[-1]["positionMs"] >= 90_000
 
 
 async def test_errors(hass: HomeAssistant, aurral: FakeAurral, rig: Any, monkeypatch: pytest.MonkeyPatch) -> None:

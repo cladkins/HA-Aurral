@@ -99,6 +99,7 @@ class FakeAurral:
         self.library_queries: list[dict[str, str]] = []
         self.stream_requests: list[tuple[str, str, Any, dict[str, str]]] = []
         self.saved_queues: list[dict[str, Any]] = []
+        self.saved_position_ms = 0
         self.play_events: list[tuple[str, dict[str, Any]]] = []
         self.app = web.Application(middlewares=[self._record])
         add = self.app.router.add_route
@@ -236,7 +237,7 @@ class FakeAurral:
             return self._deny()
         track = {"id": "119", "title": "Dandelion", "artist": "Oliver Hazard", "album": "The Flood",
                  "libraryTrackId": 119, "libraryAlbumId": 57, "durationMs": 190700, "artworkUrl": "/api/library/artwork/album/57", "streamPath": "/library/stream/57/119"}
-        return web.json_response({"queue": {"changed": 1, "changedBy": "x", "tracks": [track, track], "currentIndex": 0, "positionMs": 0}})
+        return web.json_response({"queue": {"changed": 1, "changedBy": "x", "tracks": [track, track], "currentIndex": 0, "positionMs": self.saved_position_ms}})
 
     async def downloads(self, request: web.Request) -> web.Response:
         if not self._authed(request):
