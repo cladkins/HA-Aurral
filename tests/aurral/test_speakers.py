@@ -17,7 +17,7 @@ from homeassistant.components.media_player import (
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.network import NoURLAvailableError
 
 from custom_components.aurral.const import DOMAIN
@@ -444,3 +444,88 @@ async def test_choices_survive_a_restart(hass: HomeAssistant, aurral: FakeAurral
     await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert f"aurral.{entry.entry_id}" not in hass_storage
+
+
+async def _radio(hass: HomeAssistant, **data: Any) -> Any:
+    return await hass.services.async_call(DOMAIN, "play_radio", data, blocking=True, return_response=True)
+
+
+async def test_song_radio_opens_with_the_song(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    assert await _radio(hass, library_album_id=57, library_track_id=119) == {"queued": 9}
+    assert aurral.radio_requests[0] == {"trackIds": ["119"], "limit": 50}
+    assert [t.track_id for t in session.queue] == [119, *range(500, 508)]
+    assert "/57/119?" in speaker.urls[-1] and session.station is not None
+    assert hass.states.get(PLAYER).attributes["media_title"] == "Dandelion"
+    await _call(hass, "media_next_track")
+    assert "/90/500?" in speaker.urls[-1] and hass.states.get(PLAYER).attributes["media_artist"] == "Station Band"
+
+    # A new album replaces the station. Nothing tops the queue up after that.
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    assert session.station is None and [t.track_id for t in session.queue] == [119, 120]
+
+
+async def test_radio_tops_up_the_queue_until_the_library_runs_dry(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    aurral.radio_pool = 6
+    await _call(hass, "select_source", source="Kitchen")
+    await _radio(hass, library_album_id=57, library_track_id=119, limit=4)
+    assert [t.track_id for t in session.queue] == [119, 500, 501, 502, 503]
+    await _call(hass, "media_next_track")
+    assert len(aurral.radio_requests) == 1, "plenty of songs left, so no request yet"
+    await _call(hass, "media_next_track")
+    await wait_for(lambda: len(session.queue) == 7)
+    assert aurral.radio_requests[1] == {"trackIds": ["119"], "exclude": ["119", "500", "501", "502", "503"], "limit": 4}
+    assert [t.track_id for t in session.queue][-2:] == [504, 505]
+    assert aurral.saved_queues[-1]["streamPaths"][-1] == "/library/stream/90/505"
+
+    # The pool is spent. The next request comes back empty, and the station ends.
+    for _ in range(3):
+        await _call(hass, "media_next_track")
+    await wait_for(lambda: session.station is None)
+    assert len(session.queue) == 7 and len(aurral.radio_requests) == 3
+    await _call(hass, "media_next_track")
+    await hass.async_block_till_done()
+    assert len(aurral.radio_requests) == 3 and session.index == 6
+    assert not hass.states.get(PLAYER).attributes["supported_features"] & MediaPlayerEntityFeature.NEXT_TRACK
+
+
+async def test_album_and_artist_radio(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    await _radio(hass, library_album_id=57, limit=3)
+    assert aurral.radio_requests[-1] == {"albumIds": ["57"], "limit": 3}
+    assert [t.track_id for t in session.queue] == [500, 501, 502]
+    mbid = "056E4F3E-D505-4DAD-8EC1-D04F521CBB56"
+    aurral.radio_junk = [None, "x", {"libraryTrackId": "../1", "libraryAlbumId": 90}, {"libraryTrackId": 500, "libraryAlbumId": 90}]
+    await _radio(hass, artist_name="  Daft Punk ", artist_mbid=mbid, limit=2)
+    assert aurral.radio_requests[-1] == {"artists": [{"mbid": mbid.lower(), "name": "Daft Punk"}], "limit": 2}
+    assert [t.track_id for t in session.queue] == [500, 501], "junk and repeats are dropped"
+
+
+async def test_radio_errors(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    await _call(hass, "select_source", source="Kitchen")
+    with pytest.raises(ServiceValidationError):
+        await _radio(hass)
+    with pytest.raises(ServiceValidationError):
+        await _radio(hass, artist_name="Daft Punk", artist_mbid="not-an-id")
+    assert not aurral.radio_requests
+    aurral.radio_pool = 0
+    with pytest.raises(HomeAssistantError) as err:
+        await _radio(hass, artist_name="Nobody")
+    assert err.value.translation_key == "radio_empty"
+    assert not speaker.urls
+
+
+@pytest.mark.live
+async def test_radio_on_an_aurral_player(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    await _radio(hass, library_album_id=57, library_track_id=119, limit=2)
+    command = aurral.commands[-1]["command"]
+    assert command["type"] == "play_queue"
+    assert [t["libraryTrackId"] for t in command["tracks"]] == [119, 500, 501]
+    assert command["tracks"][1]["src"] == "/library/file-stream/90/500"

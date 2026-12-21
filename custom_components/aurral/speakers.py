@@ -8,7 +8,7 @@ play queue and listening history in step.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 import logging
@@ -41,6 +41,8 @@ URL_LIFETIME = timedelta(hours=12)
 END_MARGIN_SECONDS = 8.0
 # A saved position this close to the start is not worth a seek.
 RESUME_MIN_SECONDS = 5
+# A radio queue asks for more songs when this few are left, counting the current one.
+RADIO_REFILL_AT = 3
 START_GRACE_SECONDS = 6.0
 PLAY_COUNTS_AFTER = 0.5
 MAX_QUEUE = 1000
@@ -142,6 +144,9 @@ class SpeakerSession:
         # Where Aurral's saved queue left off, and the seek still owed to the speaker.
         self._resume_at = 0.0
         self._seek_to = 0.0
+        # A radio station that tops up the queue, and whether a top-up is running.
+        self.station: Callable[[list[int]], Awaitable[list[QueueTrack]]] | None = None
+        self._refilling = False
 
     # ----- state -------------------------------------------------------------
 
@@ -194,8 +199,17 @@ class SpeakerSession:
 
     # ----- queue -------------------------------------------------------------
 
-    async def async_enqueue(self, tracks: list[QueueTrack], mode: str) -> None:
-        """Apply a play request: replace, play, next, or add."""
+    async def async_enqueue(
+        self,
+        tracks: list[QueueTrack],
+        mode: str,
+        station: Callable[[list[int]], Awaitable[list[QueueTrack]]] | None = None,
+    ) -> None:
+        """Apply a play request: replace, play, next, or add.
+
+        A new queue takes the station that came with it, or none. Adding to a
+        queue keeps whatever station the queue already has.
+        """
         if not self.target:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="no_speaker")
         if not tracks:
@@ -212,10 +226,37 @@ class SpeakerSession:
             return
         self.queue = tracks[:MAX_QUEUE]
         self.index = 0
+        self.station = station
         self._remember_order()
         if self.shuffle:
             self._shuffle_upcoming()
         await self._play_index(0)
+
+    async def _refill(self) -> None:
+        """Ask the radio station for more songs when the queue is nearly done."""
+        station = self.station
+        if station is None or self._refilling or len(self.queue) >= MAX_QUEUE:
+            return
+        self._refilling = True
+        try:
+            have = [track.track_id for track in self.queue if track.track_id is not None]
+            fresh = await station(have)
+        except (AurralError, InvalidInput) as err:
+            _LOGGER.debug("Aurral radio refill failed: %s", type(err).__name__)
+            return
+        finally:
+            self._refilling = False
+        if self.station is not station:
+            return  # The queue was replaced while the request ran.
+        if not fresh:
+            self.station = None  # The Library has nothing new for this station.
+            return
+        self.queue.extend(fresh[: MAX_QUEUE - len(self.queue)])
+        self._remember_order()
+        if self.shuffle:
+            self._shuffle_upcoming()
+        await self._save_queue()
+        self._on_update()
 
     def set_shuffle(self, enabled: bool) -> None:
         """Shuffle or restore the tracks after the current one."""
@@ -419,6 +460,8 @@ class SpeakerSession:
         )
         self._on_update()
         self.hass.async_create_task(self._report_start(track), eager_start=False)
+        if self.station is not None and index >= len(self.queue) - RADIO_REFILL_AT:
+            self.hass.async_create_task(self._refill(), eager_start=False)
 
     async def _finish(self) -> None:
         """The queue ran out, or playback was stopped."""

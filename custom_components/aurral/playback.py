@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Awaitable, Callable
 from typing import Any
 import uuid
 
@@ -93,15 +94,24 @@ def _connect_track(track: QueueTrack) -> dict[str, Any] | None:
 
 
 async def async_play_tracks(
-    data: AurralData, tracks: list[QueueTrack], *, enqueue: str = "replace", shuffle: bool = False
+    data: AurralData,
+    tracks: list[QueueTrack],
+    *,
+    enqueue: str = "replace",
+    shuffle: bool = False,
+    station: Callable[[list[int]], Awaitable[list[QueueTrack]]] | None = None,
 ) -> None:
-    """Play these tracks on the speaker or Aurral player in use."""
+    """Play these tracks on the speaker or Aurral player in use.
+
+    A station is a radio source. A Home Assistant speaker asks it for more songs
+    when the queue runs low. An Aurral player gets the first batch only.
+    """
     if not tracks:
         raise HomeAssistantError(translation_domain=DOMAIN, translation_key="nothing_playable")
     if data.speakers.target is not None:
         if shuffle:
             tracks = random.sample(tracks, len(tracks))
-        await data.speakers.async_enqueue(tracks, enqueue)
+        await data.speakers.async_enqueue(tracks, enqueue, station)
         return
     if data.player is None:
         raise HomeAssistantError(translation_domain=DOMAIN, translation_key="live_control_off")

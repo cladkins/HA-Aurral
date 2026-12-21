@@ -168,7 +168,7 @@ Playing them:
 
 - **Media player.** Title, artist, album, artwork, position, and state of the Aurral player it follows, with play, pause, next, previous, seek, volume, mute, and shuffle. Pick which open Aurral player to follow with the source selector. The media browser lists library albums, and media search finds library tracks and albums.
 - **Sensors.** Active downloads, queue length, and playlists.
-- **Actions.** `aurral.search`, `aurral.add_track`, `aurral.add_album`, `aurral.browse_albums`, `aurral.browse_playlists`, `aurral.play_playlist`, `aurral.play_track`, `aurral.play_album`, `aurral.get_queue`, `aurral.queue_jump`, and `aurral.queue_remove`.
+- **Actions.** `aurral.search`, `aurral.add_track`, `aurral.add_album`, `aurral.browse_albums`, `aurral.browse_playlists`, `aurral.play_playlist`, `aurral.play_radio`, `aurral.play_track`, `aurral.play_album`, `aurral.get_queue`, `aurral.queue_jump`, and `aurral.queue_remove`.
 - **Diagnostics.** Download them from the integration page. The address, API key, and password are redacted.
 
 ### Dashboard card
@@ -187,17 +187,20 @@ The card opens on **Now playing**:
 - **Progress bar.** Tap it to seek.
 - **Controls** in one row: shuffle, previous, play or pause, next, repeat.
 - **Volume** as a wide bar.
+- **Start radio**, the tower button beside the title, when the song on is a Library song.
 
 **Function buttons** along the bottom switch what the card shows:
 
-- **Search.** Finds songs, albums, and playlists. Playlists match by name or by owner and get Play and Shuffle. Songs and albums in the library get Play and Add to queue. Other songs and albums get Add to library, which asks Aurral to download them. An album needs MusicBrainz IDs in the search result to be added, so a few albums show no button.
+- **Search.** Finds songs, albums, and playlists. Playlists match by name or by owner and get Play and Shuffle. Songs and albums in the library get Play and Add to queue. Library songs and albums also get Start radio. Artists show as their own rows with Start radio. Other songs and albums get Add to library, which asks Aurral to download them. An album needs MusicBrainz IDs in the search result to be added, so a few albums show no button.
 - **Library.** Albums by cover. Tap a cover to play the album.
 - **Playlists.** Play or shuffle a playlist.
 - **Queue.** What plays next. Tap a song's play button to jump to it, or the cross to remove it. With no device chosen, it shows Aurral's saved queue, read-only. Long queues show 100 songs around the current one.
 
 Away from Now playing, a small strip at the top keeps the current song and a play or pause button in view.
 
-The visual editor picks the Aurral media player, sets the library album order, and hides any of the device chips, the volume bar, or the Search, Library, Playlists, and Queue buttons.
+The visual editor picks the Aurral media player, sets the library album order, and hides any of the device chips, the volume bar, the Start radio buttons, or the Search, Library, Playlists, and Queue buttons.
+
+**Radio.** Start radio builds a station from a song, an album, or an artist. Aurral picks the songs, from your Library only. A song station opens with the song itself. On a Home Assistant speaker the station asks Aurral for more songs when three or fewer are left, and ends when your Library has nothing new to offer. On an Aurral player the station is one batch of 50 songs. An artist outside your Library works when Aurral has a metadata source for similar artists. The `aurral.play_radio` action does the same from automations.
 
 **Devices to show, per card.** In the visual editor, add device names under "Devices to show", one entry per device, as the chips show them. In YAML:
 
@@ -259,6 +262,7 @@ Checked only by the automated tests, against a fake Aurral server:
 - Adding a track to the library, volume, mute, shuffle, starting playback of a track or album, and choosing a player.
 - Reconnect and backoff, and signing in again after Aurral ends the session.
 - The card, in a headless browser with fake data.
+- Radio: the station request, the queue top-up, and the card buttons. No radio call has run against a real Aurral server.
 
 ## Layout
 

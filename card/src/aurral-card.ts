@@ -24,6 +24,8 @@ const FEATURE = {
 } as const;
 
 const ICON = {
+  radio:
+    "M12,10A2,2 0 0,1 14,12C14,12.5 13.82,12.94 13.53,13.29L16.7,22H14.57L12,14.93L9.43,22H7.3L10.47,13.29C10.18,12.94 10,12.5 10,12A2,2 0 0,1 12,10M12,8A4,4 0 0,0 8,12C8,12.5 8.1,13 8.28,13.46L7.4,15.86C6.53,14.81 6,13.47 6,12A6,6 0 0,1 12,6A6,6 0 0,1 18,12C18,13.47 17.47,14.81 16.6,15.86L15.72,13.46C15.9,13 16,12.5 16,12A4,4 0 0,0 12,8M12,4A8,8 0 0,0 4,12C4,14.36 5,16.5 6.64,17.94L5.92,19.94C3.54,18.11 2,15.23 2,12A10,10 0 0,1 12,2A10,10 0 0,1 22,12C22,15.23 20.46,18.11 18.08,19.94L17.36,17.94C19,16.5 20,14.36 20,12A8,8 0 0,0 12,4Z",
   play: "M8,5.14V19.14L19,12.14L8,5.14Z",
   pause: "M14,19H18V5H14M6,19H10V5H6V19Z",
   next: "M16,18H18V6H16M6,18L14.5,12L6,6V18Z",
@@ -82,6 +84,7 @@ export interface AurralCardConfig {
   show_queue?: boolean;
   show_library?: boolean;
   show_playlists?: boolean;
+  show_radio?: boolean;
   library_sort?: "default" | "played" | "plays" | "released" | "random";
 }
 
@@ -151,9 +154,18 @@ interface AlbumResult {
   image_path?: string;
 }
 
+interface ArtistResult {
+  name: string;
+  artist_mbid?: string | null;
+  in_library?: boolean;
+  image_url?: string;
+  image_path?: string;
+}
+
 interface SearchResponse {
   tracks: TrackResult[];
   albums: AlbumResult[];
+  artists?: ArtistResult[];
   playlists?: PlaylistRow[];
 }
 
@@ -221,6 +233,7 @@ export class AurralCard extends LitElement {
         { name: "show_queue", default: true, selector: { boolean: {} } },
         { name: "show_library", default: true, selector: { boolean: {} } },
         { name: "show_playlists", default: true, selector: { boolean: {} } },
+        { name: "show_radio", default: true, selector: { boolean: {} } },
         {
           name: "library_sort",
           default: "default",
@@ -250,6 +263,7 @@ export class AurralCard extends LitElement {
           show_queue: "Show the Queue button",
           show_library: "Show the Library button",
           show_playlists: "Show the Playlists button",
+          show_radio: "Show the Start radio buttons",
           library_sort: "Library album order",
         })[schema.name],
       computeHelper: (schema: { name: string }) =>
@@ -266,14 +280,14 @@ export class AurralCard extends LitElement {
     const entity = Object.keys(hass.states).find(
       (id) => id.startsWith("media_player.") && hass.entities?.[id]?.platform === DOMAIN,
     );
-    return { entity: entity ?? "", show_search: true, show_volume: true, show_devices: true, show_queue: true, show_library: true, show_playlists: true };
+    return { entity: entity ?? "", show_search: true, show_volume: true, show_devices: true, show_queue: true, show_library: true, show_playlists: true, show_radio: true };
   }
 
   setConfig(config: AurralCardConfig): void {
     if (!config || typeof config.entity !== "string" || !config.entity.startsWith("media_player.")) {
       throw new Error("Pick the Aurral media player entity");
     }
-    this._config = { show_search: true, show_volume: true, show_devices: true, show_queue: true, show_library: true, show_playlists: true, ...config };
+    this._config = { show_search: true, show_volume: true, show_devices: true, show_queue: true, show_library: true, show_playlists: true, show_radio: true, ...config };
     // A new album order means a new list.
     this._albums = [];
     this._libraryPage = 0;
@@ -646,7 +660,8 @@ export class AurralCard extends LitElement {
       </div>
       ${track.in_library
         ? canPlay
-          ? html`${this._button(`${key}q`, "Add to queue", ICON.queue, () =>
+          ? html`${this._radioButton(`${key}r`, `Start radio from ${track.title}`, { ...ids })}
+            ${this._button(`${key}q`, "Add to queue", ICON.queue, () =>
               this._act(`${key}q`, "play_track", { ...ids, enqueue: "add" }),
             )}
             ${this._button(`${key}p`, "Play", ICON.play, () => this._act(`${key}p`, "play_track", { ...ids }), true)}`
@@ -794,6 +809,27 @@ export class AurralCard extends LitElement {
         : nothing}`;
   }
 
+  /** A Start radio button, or nothing when the card hides radio or cannot play. */
+  private _radioButton(key: string, label: string, seed: Record<string, unknown>): TemplateResult | typeof nothing {
+    if (this._config?.show_radio === false || !this._supports(FEATURE.PLAY_MEDIA)) return nothing;
+    return this._button(key, label, ICON.radio, () => this._act(key, "play_radio", seed));
+  }
+
+  private _artistRow(artist: ArtistResult, index: number): TemplateResult {
+    const key = `r${index}`;
+    return html`<li>
+      ${this._art(artist)}
+      <div class="text">
+        <div class="primary-text">${artist.name}</div>
+        <div class="secondary-text">Artist</div>
+      </div>
+      ${this._radioButton(key, `Start radio from ${artist.name}`, {
+        artist_name: artist.name,
+        ...(artist.artist_mbid ? { artist_mbid: artist.artist_mbid } : {}),
+      })}
+    </li>`;
+  }
+
   private _albumRow(album: AlbumResult, index: number): TemplateResult {
     const key = `a${index}`;
     if (!album.in_library) {
@@ -824,6 +860,7 @@ export class AurralCard extends LitElement {
         <div class="primary-text">${album.title}</div>
         <div class="secondary-text">${["Album", album.artist].filter(Boolean).join(" · ")}</div>
       </div>
+      ${this._radioButton(`${key}r`, `Start radio from ${album.title}`, { library_album_id: album.library_album_id })}
       ${this._button(
         key,
         "Play album",
@@ -842,11 +879,16 @@ export class AurralCard extends LitElement {
       a.in_library ? canPlay : Boolean(a.album_mbid && a.artist_mbid && a.artist),
     );
     const playlists = this._results.playlists ?? [];
-    if (!tracks.length && !albums.length && !playlists.length) return html`<div class="empty">No results</div>`;
+    // An artist row only offers radio, so it shows only where radio can start.
+    const artists =
+      this._config?.show_radio !== false && canPlay ? (this._results.artists ?? []).filter((a) => a.name) : [];
+    if (!tracks.length && !albums.length && !playlists.length && !artists.length)
+      return html`<div class="empty">No results</div>`;
     return html`<ul class="results">
       ${playlists.map((row) => this._playlistRow(row, "sp", canPlay))}
       ${tracks.map((track, index) => this._trackRow(track, index))}
       ${albums.map((album, index) => this._albumRow(album, index))}
+      ${artists.map((artist, index) => this._artistRow(artist, index))}
     </ul>`;
   }
 
@@ -902,6 +944,17 @@ export class AurralCard extends LitElement {
     </div>`;
   }
 
+  /** Start radio from the song that is on, when it is a Library song. */
+  private _renderNowRadio(stateObj: StateObj): TemplateResult | typeof nothing {
+    const match = /^aurral:track:(\d+):(\d+)$/.exec(String(stateObj.attributes.media_content_id ?? ""));
+    if (!match || !stateObj.attributes.media_title) return nothing;
+    const button = this._radioButton("nowr", "Start radio from this song", {
+      library_album_id: Number(match[1]),
+      library_track_id: Number(match[2]),
+    });
+    return button === nothing ? nothing : html`<div class="now-radio">${button}</div>`;
+  }
+
   private _renderHome(stateObj: StateObj): TemplateResult {
     const attrs = stateObj.attributes;
     const title = typeof attrs.media_title === "string" ? attrs.media_title : "";
@@ -918,6 +971,7 @@ export class AurralCard extends LitElement {
       <div class="titles">
         <div class="track">${title || idleText}</div>
         <div class="sub">${title ? sub : ""}</div>
+        ${this._renderNowRadio(stateObj)}
       </div>
       <div class="progress-block">
         <div
@@ -1224,6 +1278,15 @@ export class AurralCard extends LitElement {
     .titles {
       text-align: center;
       min-width: 0;
+      position: relative;
+      /* Room on both sides, so the radio button never covers the text and the text stays centred. */
+      padding: 0 60px;
+    }
+    .now-radio {
+      position: absolute;
+      right: 0;
+      top: 50%;
+      transform: translateY(-50%);
     }
     .track {
       font-size: 1.35em;

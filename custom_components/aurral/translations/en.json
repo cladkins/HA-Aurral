@@ -313,6 +313,40 @@
           "description": "What to do with the current queue."
         }
       }
+    },
+    "play_radio": {
+      "name": "Play radio",
+      "description": "Starts a radio station on the playback device in use. Aurral picks songs from your Library that fit a song, an album, or an artist. Give at least one of those.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Aurral account",
+          "description": "Needed only with more than one Aurral account."
+        },
+        "library_track_id": {
+          "name": "Library track ID",
+          "description": "The song to build the station from. Add the album ID too, and the station opens with this song."
+        },
+        "library_album_id": {
+          "name": "Library album ID",
+          "description": "The album to build the station from, or the album of the song above."
+        },
+        "artist_name": {
+          "name": "Artist name",
+          "description": "The artist to build the station from. The artist does not need to be in your Library."
+        },
+        "artist_mbid": {
+          "name": "Artist MusicBrainz ID",
+          "description": "Optional. Makes the artist match exact."
+        },
+        "limit": {
+          "name": "Songs per batch",
+          "description": "How many songs Aurral picks at a time, up to 100. On a Home Assistant speaker the station asks for more when the queue runs low."
+        },
+        "enqueue": {
+          "name": "Queue behavior",
+          "description": "What to do with the current queue."
+        }
+      }
     }
   },
   "exceptions": {
@@ -387,6 +421,12 @@
     },
     "needs_speaker": {
       "message": "These songs are in another user's playlist and not in the library. Pick a Home Assistant speaker to play them."
+    },
+    "radio_needs_seed": {
+      "message": "Give a song, an album, or an artist to start radio from."
+    },
+    "radio_empty": {
+      "message": "Aurral found no songs in your Library for this station."
     }
   },
   "options": {

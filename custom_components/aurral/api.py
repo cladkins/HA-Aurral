@@ -262,6 +262,34 @@ class AurralClient:
         body = await self._request("GET", f"/api/playlists/jobs/{quote(safe, safe='')}")
         return [item for item in body if isinstance(item, dict)] if isinstance(body, list) else []
 
+    async def radio(
+        self,
+        *,
+        track_ids: list[int] | None = None,
+        album_ids: list[int] | None = None,
+        artist_mbid: Any = None,
+        artist_name: Any = None,
+        exclude: list[int] | None = None,
+        limit: int = 25,
+    ) -> list[dict[str, Any]]:
+        """Build a radio station from the Library. Aurral stores nothing for this."""
+        seed: dict[str, Any] = {}
+        if track_ids:
+            seed["trackIds"] = [str(validate_library_id(value)) for value in track_ids[:500]]
+        if album_ids:
+            seed["albumIds"] = [str(validate_library_id(value)) for value in album_ids[:500]]
+        mbid, name = validate_mbid(artist_mbid), clean_text(artist_name)
+        if mbid or name:
+            seed["artists"] = [{"mbid": mbid, "name": name}]
+        if not seed:
+            raise InvalidInput("missing_seed")
+        if exclude:
+            seed["exclude"] = [str(validate_library_id(value)) for value in exclude[-2000:]]
+        seed["limit"] = min(100, max(1, int(limit)))
+        body = await self._request("POST", "/api/library/radio", json=seed)
+        items = body.get("tracks") if isinstance(body, dict) else None
+        return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
     async def me(self) -> dict[str, Any]:
         """Return the user the API key belongs to."""
         body = await self._request("GET", "/api/auth/me")
