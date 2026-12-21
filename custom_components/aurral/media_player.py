@@ -37,6 +37,7 @@ from .coordinator import AurralConfigEntry, AurralCoordinator, AurralData
 from .entity import device_info
 from .playback import album_media_id, async_play, async_send, parse_media_id, track_media_id
 from .player import PlayerError, PlayerState
+from .queue import signature as queue_signature
 from .speakers import SpeakerSession
 from .services import shape_search
 
@@ -86,10 +87,17 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
         self._attr_unique_id = f"{entry.entry_id}_player"
         self._attr_device_info = device_info(entry)
         # The dashboard card uses this to address the right Aurral account.
-        self._attr_extra_state_attributes = {
-            "config_entry_id": entry.entry_id,
-            "live_control": data.player is not None,
-            "speakers_configured": bool(data.speaker_entities),
+        self._entry_id = entry.entry_id
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Details the dashboard card uses."""
+        return {
+            "config_entry_id": self._entry_id,
+            "live_control": self._data.player is not None,
+            "speakers_configured": bool(self._data.speaker_entities),
+            # Changes whenever the queue changes, so the card knows to reload it.
+            "queue_signature": queue_signature(self._data),
         }
 
     async def async_added_to_hass(self) -> None:

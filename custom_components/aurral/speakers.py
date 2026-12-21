@@ -114,6 +114,7 @@ class SpeakerSession:
         self.active = False
         self.shuffle = False
         self.repeat = "off"
+        self.revision = 0
         self._unsub: CALLBACK_TYPE | None = None
         self._started = False
         self._playing_since: float | None = None
@@ -200,6 +201,7 @@ class SpeakerSession:
             upcoming = self.queue[self.index + 1 :]
             upcoming.sort(key=lambda track: self._order.get(id(track), 0))
             self.queue[self.index + 1 :] = upcoming
+            self.revision += 1
         self._on_update()
         self.hass.async_create_task(self._save_queue(), eager_start=False)
 
@@ -208,9 +210,11 @@ class SpeakerSession:
         self._on_update()
 
     def _remember_order(self) -> None:
+        self.revision += 1
         self._order = {id(track): position for position, track in enumerate(self.queue)}
 
     def _shuffle_upcoming(self) -> None:
+        self.revision += 1
         upcoming = self.queue[self.index + 1 :]
         random.shuffle(upcoming)
         self.queue[self.index + 1 :] = upcoming
@@ -266,6 +270,33 @@ class SpeakerSession:
         self._count_play_if_due()
         restart = self.elapsed > 5 or self.index == 0
         await self._play_index(self.index if restart else self.index - 1)
+
+    async def async_jump(self, index: int) -> None:
+        """Play the queue entry at this position."""
+        if not 0 <= index < len(self.queue):
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="queue_changed")
+        self._count_play_if_due()
+        await self._play_index(index)
+
+    async def async_remove(self, index: int) -> None:
+        """Take one entry out of the queue."""
+        if not 0 <= index < len(self.queue):
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="queue_changed")
+        was_current = index == self.index
+        del self.queue[index]
+        self.revision += 1
+        if index < self.index:
+            self.index -= 1
+        if was_current and self.active:
+            if self.index < len(self.queue):
+                await self._play_index(self.index)
+            else:
+                self.index = max(0, len(self.queue) - 1)
+                await self._finish()
+        elif was_current:
+            self.index = min(self.index, max(0, len(self.queue) - 1))
+        await self._save_queue()
+        self._on_update()
 
     async def async_seek(self, position: float) -> None:
         await self._call("media_seek", seek_position=max(0.0, float(position)))

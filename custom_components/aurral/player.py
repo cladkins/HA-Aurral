@@ -112,6 +112,15 @@ class PlayerState:
     repeat: str
     queue: tuple[Track, ...]
     received_at: float
+    revision: int = 0
+    order: tuple[int, ...] = ()
+    current_index: int = -1
+    window_start: int = 0
+
+    @property
+    def play_order(self) -> tuple[Track, ...]:
+        """The queue window in the order it plays. Empty when the order is unknown."""
+        return tuple(self.queue[i] for i in self.order)
 
     @classmethod
     def parse(cls, raw: Any, previous: PlayerState | None, now: float) -> PlayerState | None:
@@ -133,12 +142,35 @@ class PlayerState:
         track = Track.parse(current)
         if current is not None and track is None:
             return None
+        revision, current_index = raw.get("revision"), raw.get("currentIndex")
+        window_start = raw.get("windowStart", previous.window_start if previous else 0)
+        if not all(
+            isinstance(value, int) and not isinstance(value, bool)
+            for value in (revision, current_index, window_start)
+        ) or revision < 0 or current_index < -1 or window_start < 0:
+            return None
         queue = previous.queue if previous else ()
+        order = previous.order if previous else ()
         if raw.get("queueIncluded") is True:
             entries = raw.get("queue")
             if not isinstance(entries, list) or len(entries) > MAX_QUEUE:
                 return None
-            queue = tuple(item for item in map(Track.parse, entries) if item is not None)
+            parsed = [Track.parse(item) for item in entries]
+            queue = tuple(item for item in parsed if item is not None)
+            raw_order = raw.get("playbackOrder")
+            # The play order indexes the queue. Trust it only when every entry parsed
+            # and every index is in range. Otherwise there is no reliable order.
+            order = ()
+            if (
+                len(queue) == len(parsed)
+                and isinstance(raw_order, list)
+                and len(raw_order) <= MAX_QUEUE
+                and all(
+                    isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(queue)
+                    for i in raw_order
+                )
+            ):
+                order = tuple(raw_order)
         return cls(
             track=track,
             is_playing=flags[0],
@@ -151,6 +183,10 @@ class PlayerState:
             repeat=repeat,
             queue=queue,
             received_at=now,
+            revision=revision,
+            order=order,
+            current_index=current_index,
+            window_start=window_start,
         )
 
 

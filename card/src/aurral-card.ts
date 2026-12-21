@@ -30,6 +30,8 @@ const ICON = {
   close:
     "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
   note: "M12,3V12.26C11.5,12.09 11,12 10.5,12C8,12 6,14 6,16.5C6,19 8,21 10.5,21C13,21 15,19 15,16.5V6H19V3H12Z",
+  queueList:
+    "M15,6H3V8H15V6M15,10H3V12H15V10M3,16H11V14H3V16M17,6V14.18C16.69,14.07 16.35,14 16,14A3,3 0 0,0 13,17A3,3 0 0,0 16,20A3,3 0 0,0 19,17V8H22V6H17Z",
   shuffle:
     "M14.83,13.41L13.42,14.82L16.55,17.95L14.5,20H20V14.5L17.96,16.54L14.83,13.41M14.5,4L16.54,6.04L4,18.59L5.41,20L17.96,7.46L20,9.5V4M10.59,9.17L5.41,4L4,5.41L9.17,10.58L10.59,9.17Z",
   repeat: "M17,17H7V14L3,18L7,22V19H19V13H17M7,7H17V10L21,6L17,2V5H5V11H7V7Z",
@@ -61,6 +63,26 @@ export interface AurralCardConfig {
   show_search?: boolean;
   show_volume?: boolean;
   show_devices?: boolean;
+  show_queue?: boolean;
+}
+
+interface QueueRow {
+  index: number;
+  is_current: boolean;
+  title: string;
+  artist: string;
+  album: string;
+  duration: number | null;
+  image_url?: string;
+  image_path?: string;
+}
+
+interface QueueResponse {
+  mode: string;
+  editable: boolean;
+  total: number;
+  current_index: number;
+  tracks: QueueRow[];
 }
 
 interface TrackResult {
@@ -126,6 +148,10 @@ export class AurralCard extends LitElement {
   @state() private _status: Record<string, RowStatus> = {};
   @state() private _images: Record<string, string> = {};
   @state() private _devicesOpen = false;
+  @state() private _queueOpen = false;
+  @state() private _queue?: QueueResponse;
+  private _queueSignature?: string;
+  private _queueSeq = 0;
   private _timer?: number;
   private _searchSeq = 0;
 
@@ -141,6 +167,7 @@ export class AurralCard extends LitElement {
         { name: "show_search", default: true, selector: { boolean: {} } },
         { name: "show_volume", default: true, selector: { boolean: {} } },
         { name: "show_devices", default: true, selector: { boolean: {} } },
+        { name: "show_queue", default: true, selector: { boolean: {} } },
       ],
       computeLabel: (schema: { name: string }) =>
         ({
@@ -149,6 +176,7 @@ export class AurralCard extends LitElement {
           show_search: "Show search and add to library",
           show_volume: "Show volume slider",
           show_devices: "Show the playback device picker",
+          show_queue: "Show the queue button",
         })[schema.name],
     };
   }
@@ -157,14 +185,14 @@ export class AurralCard extends LitElement {
     const entity = Object.keys(hass.states).find(
       (id) => id.startsWith("media_player.") && hass.entities?.[id]?.platform === DOMAIN,
     );
-    return { entity: entity ?? "", show_search: true, show_volume: true, show_devices: true };
+    return { entity: entity ?? "", show_search: true, show_volume: true, show_devices: true, show_queue: true };
   }
 
   setConfig(config: AurralCardConfig): void {
     if (!config || typeof config.entity !== "string" || !config.entity.startsWith("media_player.")) {
       throw new Error("Pick the Aurral media player entity");
     }
-    this._config = { show_search: true, show_volume: true, show_devices: true, ...config };
+    this._config = { show_search: true, show_volume: true, show_devices: true, show_queue: true, ...config };
   }
 
   getCardSize(): number {
@@ -267,6 +295,113 @@ export class AurralCard extends LitElement {
                 </li>`,
             )}
           </ul>`
+        : nothing}`;
+  }
+
+  protected override updated(): void {
+    // Reload the open queue whenever the integration reports that it changed.
+    const signature = this._stateObj?.attributes.queue_signature;
+    if (this._queueOpen && typeof signature === "string" && signature !== this._queueSignature) {
+      void this._loadQueue();
+    }
+  }
+
+  private async _loadQueue(): Promise<void> {
+    if (!this.hass) return;
+    const signature = this._stateObj?.attributes.queue_signature;
+    this._queueSignature = typeof signature === "string" ? signature : undefined;
+    const seq = ++this._queueSeq;
+    try {
+      const data: Record<string, unknown> = {};
+      if (this._entryId) data.config_entry_id = this._entryId;
+      const result = await this.hass.callWS<{ response: QueueResponse }>({
+        type: "call_service",
+        domain: DOMAIN,
+        service: "get_queue",
+        service_data: data,
+        return_response: true,
+      });
+      if (seq !== this._queueSeq) return;
+      this._queue = result.response;
+      result.response.tracks.forEach((row) => void this._loadImage(row.image_path));
+    } catch (err) {
+      if (seq === this._queueSeq) this._error = this._message(err);
+    }
+  }
+
+  private _toggleQueue(): void {
+    this._queueOpen = !this._queueOpen;
+    if (this._queueOpen) void this._loadQueue();
+  }
+
+  private async _queueAction(service: string, index: number): Promise<void> {
+    if (!this.hass) return;
+    try {
+      this._error = "";
+      const data: Record<string, unknown> = { index };
+      if (this._entryId) data.config_entry_id = this._entryId;
+      await this.hass.callService(DOMAIN, service, data);
+    } catch (err) {
+      this._error = this._message(err);
+    }
+    void this._loadQueue();
+  }
+
+  private _renderQueue(): TemplateResult | typeof nothing {
+    if (!this._config?.show_queue) return nothing;
+    const queue = this._queue;
+    const count = this._queueOpen && queue ? ` (${queue.total})` : "";
+    return html`<div class="device-row">
+        <button
+          class="device"
+          aria-label="Queue"
+          aria-expanded=${this._queueOpen ? "true" : "false"}
+          @click=${this._toggleQueue}
+        >
+          ${icon(ICON.queueList)}
+          <span>Queue${count}</span>
+        </button>
+      </div>
+      ${this._queueOpen && queue
+        ? queue.tracks.length
+          ? html`<ul class="results queue">
+              ${queue.tracks.map(
+                (row) =>
+                  html`<li class=${row.is_current ? "current" : ""}>
+                    ${this._art(row)}
+                    <div class="text">
+                      <div class="primary-text">${row.title}</div>
+                      <div class="secondary-text">${[row.artist, row.album].filter(Boolean).join(" · ")}</div>
+                    </div>
+                    ${queue.editable
+                      ? html`${row.is_current
+                            ? html`<span class="badge">Playing</span>`
+                            : html`<button
+                                class="action"
+                                title="Play this"
+                                aria-label=${`Play ${row.title}`}
+                                @click=${() => this._queueAction("queue_jump", row.index)}
+                              >
+                                ${icon(ICON.play)}
+                              </button>`}
+                          <button
+                            class="action"
+                            title="Remove from queue"
+                            aria-label=${`Remove ${row.title}`}
+                            @click=${() => this._queueAction("queue_remove", row.index)}
+                          >
+                            ${icon(ICON.close)}
+                          </button>`
+                      : row.is_current
+                        ? html`<span class="badge">Last played</span>`
+                        : nothing}
+                  </li>`,
+              )}
+            </ul>
+            ${queue.total > queue.tracks.length
+              ? html`<div class="empty">Showing ${queue.tracks.length} of ${queue.total}</div>`
+              : nothing}`
+          : html`<div class="empty">The queue is empty</div>`
         : nothing}`;
   }
 
@@ -515,6 +650,7 @@ export class AurralCard extends LitElement {
           </div>`
         : nothing}
       ${this._renderDevices(stateObj)}
+      ${this._renderQueue()}
       ${this._config?.show_volume && this._supports(FEATURE.VOLUME_SET) && Number.isFinite(volume)
         ? html`<label class="volume">
             ${icon(ICON.volume)}
@@ -800,6 +936,10 @@ export class AurralCard extends LitElement {
     }
     .device-option.selected {
       color: var(--primary-color);
+    }
+    .queue li.current .primary-text {
+      color: var(--primary-color);
+      font-weight: 600;
     }
     .search {
       display: flex;

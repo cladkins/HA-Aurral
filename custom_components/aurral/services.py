@@ -22,10 +22,14 @@ from .api import (
 from .const import (
     DOMAIN,
     SERVICE_ADD_TRACK,
+    SERVICE_GET_QUEUE,
     SERVICE_PLAY_ALBUM,
     SERVICE_PLAY_TRACK,
+    SERVICE_QUEUE_JUMP,
+    SERVICE_QUEUE_REMOVE,
     SERVICE_SEARCH,
 )
+from . import queue as queue_ops
 from .coordinator import AurralConfigEntry, AurralData
 from .playback import album_media_id, async_play, track_media_id
 
@@ -55,6 +59,12 @@ PLAY_TRACK_SCHEMA = vol.Schema(
 )
 PLAY_ALBUM_SCHEMA = vol.Schema(
     {**_ENTRY, vol.Required("library_album_id"): _ID, vol.Optional("shuffle", default=False): cv.boolean, _ENQUEUE: _ENQUEUE_VALUES}
+)
+
+
+GET_QUEUE_SCHEMA = vol.Schema({**_ENTRY})
+QUEUE_INDEX_SCHEMA = vol.Schema(
+    {**_ENTRY, vol.Required("index"): vol.All(vol.Coerce(int), vol.Range(min=0, max=999))}
 )
 
 
@@ -210,6 +220,21 @@ def async_register_services(hass: HomeAssistant) -> None:
         _, data = _entry_data(hass, call)
         await async_play(data, call.data["library_album_id"], enqueue=call.data["enqueue"], shuffle=call.data["shuffle"])
 
+    async def get_queue(call: ServiceCall) -> ServiceResponse:
+        _, data = _entry_data(hass, call)
+        return queue_ops.read_queue(data)
+
+    async def queue_jump(call: ServiceCall) -> None:
+        _, data = _entry_data(hass, call)
+        await queue_ops.async_jump(data, call.data["index"])
+
+    async def queue_remove(call: ServiceCall) -> None:
+        _, data = _entry_data(hass, call)
+        await queue_ops.async_remove(data, call.data["index"])
+
+    hass.services.async_register(DOMAIN, SERVICE_GET_QUEUE, get_queue, GET_QUEUE_SCHEMA, SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, SERVICE_QUEUE_JUMP, queue_jump, QUEUE_INDEX_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_QUEUE_REMOVE, queue_remove, QUEUE_INDEX_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_SEARCH, search, SEARCH_SCHEMA, SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, SERVICE_ADD_TRACK, add_track, ADD_TRACK_SCHEMA, SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, SERVICE_PLAY_TRACK, play_track, PLAY_TRACK_SCHEMA)
