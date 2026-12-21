@@ -221,3 +221,32 @@ async def test_secrets_stay_out_of_logs(hass: HomeAssistant, aurral: FakeAurral,
     ours = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("custom_components.aurral"))
     assert "player channel dropped" in ours or ours == ""
     assert API_KEY not in ours and PASSWORD not in ours and "session-token" not in ours
+
+
+async def test_browse_albums_and_add_album(hass: HomeAssistant, aurral: FakeAurral, live: MockConfigEntry) -> None:
+    page = await hass.services.async_call(DOMAIN, "browse_albums", {"sort": "played"}, blocking=True, return_response=True)
+    assert page["has_more"] is True and page["total"] == 3 and page["page"] == 1
+    assert page["albums"] == [{"library_album_id": 57, "title": "The Flood", "artist": "Oliver Hazard",
+                               "media_content_id": "aurral:album:57", "image_path": "/api/library/albums/57/cover"}]
+    assert aurral.library_queries[-1]["sort"] == "played" and aurral.library_queries[-1]["pageSize"] == "24"
+    second = await hass.services.async_call(DOMAIN, "browse_albums", {"page": 2}, blocking=True, return_response=True)
+    assert second["has_more"] is False and "sort" not in aurral.library_queries[-1]
+    with pytest.raises(Exception):  # noqa: B017, PT011 - the schema rejects an unknown order
+        await hass.services.async_call(DOMAIN, "browse_albums", {"sort": "evil; drop"}, blocking=True, return_response=True)
+
+    added = await hass.services.async_call(
+        DOMAIN, "add_album",
+        {"album_mbid": "48117B90-a16e-34ca-a514-19c702df1158", "album_name": "Discovery",
+         "artist_mbid": "056e4f3e-d505-4dad-8ec1-d04f521cbb56", "artist_name": "Daft Punk"},
+        blocking=True, return_response=True)
+    assert added == {"queued": True, "status": "queued"}
+    method, path, body = next(r for r in aurral.requests if r[1] == "/api/library/albums/request")
+    assert body == {"albumMbid": "48117b90-a16e-34ca-a514-19c702df1158", "albumName": "Discovery",
+                    "artistMbid": "056e4f3e-d505-4dad-8ec1-d04f521cbb56", "artistName": "Daft Punk"}
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "add_album", {"album_mbid": "nope", "album_name": "A",
+                                                             "artist_mbid": "056e4f3e-d505-4dad-8ec1-d04f521cbb56", "artist_name": "B"}, blocking=True)
+    aurral.download_status = 403
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(DOMAIN, "add_album", {"album_mbid": "48117b90-a16e-34ca-a514-19c702df1158", "album_name": "A",
+                                                             "artist_mbid": "056e4f3e-d505-4dad-8ec1-d04f521cbb56", "artist_name": "B"}, blocking=True)

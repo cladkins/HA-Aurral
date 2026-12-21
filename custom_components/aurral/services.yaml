@@ -130,3 +130,56 @@ queue_remove:
           min: 0
           max: 999
           mode: box
+add_album:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: aurral
+    album_mbid:
+      required: true
+      selector:
+        text:
+    album_name:
+      required: true
+      selector:
+        text:
+    artist_mbid:
+      required: true
+      selector:
+        text:
+    artist_name:
+      required: true
+      selector:
+        text:
+browse_albums:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: aurral
+    page:
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 10000
+          mode: box
+    page_size:
+      default: 24
+      selector:
+        number:
+          min: 1
+          max: 100
+          mode: box
+    sort:
+      default: default
+      selector:
+        select:
+          translation_key: album_sort
+          options:
+            - default
+            - played
+            - plays
+            - released
+            - random

@@ -12,6 +12,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .api import (
+    ALBUM_SORTS,
     AurralError,
     AurralPermissionError,
     InvalidInput,
@@ -21,7 +22,9 @@ from .api import (
 )
 from .const import (
     DOMAIN,
+    SERVICE_ADD_ALBUM,
     SERVICE_ADD_TRACK,
+    SERVICE_BROWSE_ALBUMS,
     SERVICE_GET_QUEUE,
     SERVICE_PLAY_ALBUM,
     SERVICE_PLAY_TRACK,
@@ -62,6 +65,23 @@ PLAY_ALBUM_SCHEMA = vol.Schema(
 )
 
 
+ADD_ALBUM_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Required("album_mbid"): cv.string,
+        vol.Required("album_name"): _TEXT,
+        vol.Required("artist_mbid"): cv.string,
+        vol.Required("artist_name"): _TEXT,
+    }
+)
+BROWSE_ALBUMS_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Optional("page", default=1): vol.All(vol.Coerce(int), vol.Range(min=1, max=10000)),
+        vol.Optional("page_size", default=24): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+        vol.Optional("sort", default="default"): vol.In(ALBUM_SORTS),
+    }
+)
 GET_QUEUE_SCHEMA = vol.Schema({**_ENTRY})
 QUEUE_INDEX_SCHEMA = vol.Schema(
     {**_ENTRY, vol.Required("index"): vol.All(vol.Coerce(int), vol.Range(min=0, max=999))}
@@ -113,6 +133,32 @@ def _image(value: Any) -> dict[str, str]:
         return {"image_path": validate_image_path(value)}
     except InvalidInput:
         return {}
+
+
+def shape_albums(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    """Reduce a library album page to validated fields the card uses."""
+    artists = {}
+    for artist in raw.get("artists") if isinstance(raw.get("artists"), list) else []:
+        if isinstance(artist, dict) and _str(artist.get("name")):
+            artists[str(artist.get("id"))] = _str(artist.get("name"))
+    albums = []
+    for item in raw.get("albums") if isinstance(raw.get("albums"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        album_id, title = _opt_id(item.get("id")), _str(item.get("title"))
+        if album_id is None or title is None:
+            continue
+        artist = artists.get(str(item.get("artistId"))) or _str(item.get("albumArtist")) or _str(item.get("artistName"))
+        albums.append(
+            {
+                "library_album_id": album_id,
+                "title": title,
+                "artist": artist,
+                "media_content_id": album_media_id(album_id),
+                "image_path": f"/api/library/albums/{album_id}/cover",
+            }
+        )
+    return albums
 
 
 def shape_search(raw: dict[str, Any], limit: int) -> dict[str, Any]:
@@ -219,6 +265,45 @@ def async_register_services(hass: HomeAssistant) -> None:
     async def play_album(call: ServiceCall) -> None:
         _, data = _entry_data(hass, call)
         await async_play(data, call.data["library_album_id"], enqueue=call.data["enqueue"], shuffle=call.data["shuffle"])
+
+    async def add_album(call: ServiceCall) -> ServiceResponse:
+        _, data = _entry_data(hass, call)
+        try:
+            result = await data.client.request_album(
+                album_mbid=call.data["album_mbid"],
+                album_name=call.data["album_name"],
+                artist_mbid=call.data["artist_mbid"],
+                artist_name=call.data["artist_name"],
+            )
+        except InvalidInput as err:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_input") from err
+        except AurralPermissionError as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="not_permitted") from err
+        except AurralError as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="request_failed") from err
+        hass.async_create_task(data.coordinator.async_request_refresh())
+        status = result.get("status")
+        return {"queued": result.get("queued") is True, "status": status if isinstance(status, str) else None}
+
+    async def browse_albums(call: ServiceCall) -> ServiceResponse:
+        entry, data = _entry_data(hass, call)
+        try:
+            raw = await data.client.library_albums(call.data["page"], call.data["page_size"], call.data["sort"])
+        except InvalidInput as err:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_input") from err
+        except AurralError as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="request_failed") from err
+        total = raw.get("total")
+        return {
+            "config_entry_id": entry.entry_id,
+            "page": call.data["page"],
+            "has_more": raw.get("hasMore") is True,
+            "total": total if isinstance(total, int) and not isinstance(total, bool) else None,
+            "albums": shape_albums(raw),
+        }
+
+    hass.services.async_register(DOMAIN, SERVICE_ADD_ALBUM, add_album, ADD_ALBUM_SCHEMA, SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, SERVICE_BROWSE_ALBUMS, browse_albums, BROWSE_ALBUMS_SCHEMA, SupportsResponse.ONLY)
 
     async def get_queue(call: ServiceCall) -> ServiceResponse:
         _, data = _entry_data(hass, call)

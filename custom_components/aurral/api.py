@@ -40,6 +40,8 @@ _IMAGE_PATH_RE = re.compile(
 _IMAGE_QUERY_RE = re.compile(r"^[A-Za-z0-9=&._-]{0,200}$")
 _RANGE_RE = re.compile(r"^bytes=\d{0,15}-\d{0,15}$")
 STREAM_FORMATS = ("original", "mp3", "flac")
+# Album page orders from the documented app contract.
+ALBUM_SORTS = ("default", "played", "plays", "released", "random")
 STREAM_TIMEOUT = aiohttp.ClientTimeout(total=None, connect=20, sock_read=60)
 
 
@@ -270,16 +272,39 @@ class AurralClient:
         tracks = body.get("tracks") if isinstance(body, dict) else None
         return len(tracks) if isinstance(tracks, list) else 0
 
-    async def library_albums(self, page: int = 1, page_size: int = 100) -> dict[str, Any]:
+    async def library_albums(
+        self, page: int = 1, page_size: int = 100, sort: str = "default"
+    ) -> dict[str, Any]:
+        if sort not in ALBUM_SORTS:
+            raise InvalidInput("invalid_sort")
+        params = {
+            "kind": "albums",
+            "pageSize": str(max(1, min(page_size, 100))),
+            "page": str(max(1, min(page, 10000))),
+            "compact": "true",
+        }
+        if sort != "default":
+            params["sort"] = sort
+        body = await self._request("GET", "/api/library", params=params)
+        return body if isinstance(body, dict) else {}
+
+    async def request_album(
+        self, *, album_mbid: Any, album_name: Any, artist_mbid: Any, artist_name: Any
+    ) -> dict[str, Any]:
+        """Ask Aurral to add a whole album to the library. This changes the library."""
+        album, artist = validate_mbid(album_mbid), validate_mbid(artist_mbid)
+        if album is None or artist is None:
+            raise InvalidInput("invalid_mbid")
         body = await self._request(
-            "GET",
-            "/api/library",
-            params={
-                "kind": "albums",
-                "pageSize": str(max(1, min(page_size, 100))),
-                "page": str(max(1, page)),
-                "compact": "true",
+            "POST",
+            "/api/library/albums/request",
+            json={
+                "albumMbid": album,
+                "albumName": clean_text(album_name, required=True),
+                "artistMbid": artist,
+                "artistName": clean_text(artist_name, required=True),
             },
+            ok=(200, 201, 202),
         )
         return body if isinstance(body, dict) else {}
 

@@ -100,12 +100,12 @@ Speakers need to reach Home Assistant on your network. Home Assistant uses the l
 
 - **Media player.** Title, artist, album, artwork, position, and state of the Aurral player it follows, with play, pause, next, previous, seek, volume, mute, and shuffle. Pick which open Aurral player to follow with the source selector. The media browser lists library albums, and media search finds library tracks and albums.
 - **Sensors.** Active downloads and queue length.
-- **Actions.** `aurral.search`, `aurral.add_track`, `aurral.play_track`, `aurral.play_album`, `aurral.get_queue`, `aurral.queue_jump`, and `aurral.queue_remove`.
+- **Actions.** `aurral.search`, `aurral.add_track`, `aurral.add_album`, `aurral.browse_albums`, `aurral.play_track`, `aurral.play_album`, `aurral.get_queue`, `aurral.queue_jump`, and `aurral.queue_remove`.
 - **Diagnostics.** Download them from the integration page. The address, API key, and password are redacted.
 
 ### Dashboard card
 
-The integration serves the card itself. No dashboard resource is needed. Edit a dashboard, choose **Add card**, and pick **Aurral**. The visual editor asks for the Aurral media player and lets you hide search, the volume slider, the device picker, or the queue button.
+The integration serves the card itself. No dashboard resource is needed. Edit a dashboard, choose **Add card**, and pick **Aurral**. The visual editor asks for the Aurral media player and lets you hide search, the volume slider, the device picker, the queue button, or the library button.
 
 ```yaml
 type: custom:aurral-card
@@ -116,7 +116,9 @@ The card shows which Aurral player it controls. With more than one Aurral player
 
 Tap **Queue** to see what plays next. Tap a song's play button to jump to it, or the cross to remove it. The list follows the device in use: a speaker's queue or an open Aurral player's. With no device chosen, it shows Aurral's saved queue, read-only. Long queues show 100 songs around the current one.
 
-Search results that are in the library get Play and Add to queue buttons. Other songs get an Add to library button, which asks Aurral to download the track.
+Tap **Library** to browse albums by cover. Tap a cover to play the album on the device in use. The card editor sets the album order: Aurral's default, recently played, most played, newest release, or random.
+
+Search results that are in the library get Play and Add to queue buttons. Other songs and albums get an Add to library button, which asks Aurral to download them. An album needs MusicBrainz IDs in the search result to be added, so a few albums show no button.
 
 ### Known limits
 

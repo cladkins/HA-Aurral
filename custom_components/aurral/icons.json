@@ -30,6 +30,12 @@
     },
     "queue_remove": {
       "service": "mdi:playlist-remove"
+    },
+    "add_album": {
+      "service": "mdi:album"
+    },
+    "browse_albums": {
+      "service": "mdi:image-album"
     }
   }
 }
