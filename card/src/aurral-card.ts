@@ -30,6 +30,8 @@ const ICON = {
   close:
     "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
   note: "M12,3V12.26C11.5,12.09 11,12 10.5,12C8,12 6,14 6,16.5C6,19 8,21 10.5,21C13,21 15,19 15,16.5V6H19V3H12Z",
+  album:
+    "M12,11A1,1 0 0,0 11,12A1,1 0 0,0 12,13A1,1 0 0,0 13,12A1,1 0 0,0 12,11M12,16.5C9.5,16.5 7.5,14.5 7.5,12C7.5,9.5 9.5,7.5 12,7.5C14.5,7.5 16.5,9.5 16.5,12C16.5,14.5 14.5,16.5 12,16.5M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z",
   queueList:
     "M15,6H3V8H15V6M15,10H3V12H15V10M3,16H11V14H3V16M17,6V14.18C16.69,14.07 16.35,14 16,14A3,3 0 0,0 13,17A3,3 0 0,0 16,20A3,3 0 0,0 19,17V8H22V6H17Z",
   shuffle:
@@ -64,6 +66,22 @@ export interface AurralCardConfig {
   show_volume?: boolean;
   show_devices?: boolean;
   show_queue?: boolean;
+  show_library?: boolean;
+  library_sort?: "default" | "played" | "plays" | "released" | "random";
+}
+
+interface LibraryAlbum {
+  library_album_id: number;
+  title: string;
+  artist: string | null;
+  image_path?: string;
+}
+
+interface LibraryPage {
+  page: number;
+  has_more: boolean;
+  total: number | null;
+  albums: LibraryAlbum[];
 }
 
 interface QueueRow {
@@ -104,6 +122,8 @@ interface AlbumResult {
   artist: string | null;
   in_library: boolean;
   library_album_id: number | null;
+  album_mbid?: string | null;
+  artist_mbid?: string | null;
   image_url?: string;
   image_path?: string;
 }
@@ -152,6 +172,11 @@ export class AurralCard extends LitElement {
   @state() private _queue?: QueueResponse;
   private _queueSignature?: string;
   private _queueSeq = 0;
+  @state() private _libraryOpen = false;
+  @state() private _albums: LibraryAlbum[] = [];
+  @state() private _libraryMore = false;
+  @state() private _libraryLoading = false;
+  private _libraryPage = 0;
   private _timer?: number;
   private _searchSeq = 0;
 
@@ -168,6 +193,23 @@ export class AurralCard extends LitElement {
         { name: "show_volume", default: true, selector: { boolean: {} } },
         { name: "show_devices", default: true, selector: { boolean: {} } },
         { name: "show_queue", default: true, selector: { boolean: {} } },
+        { name: "show_library", default: true, selector: { boolean: {} } },
+        {
+          name: "library_sort",
+          default: "default",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "default", label: "Aurral default" },
+                { value: "played", label: "Recently played" },
+                { value: "plays", label: "Most played" },
+                { value: "released", label: "Newest release" },
+                { value: "random", label: "Random" },
+              ],
+            },
+          },
+        },
       ],
       computeLabel: (schema: { name: string }) =>
         ({
@@ -177,6 +219,8 @@ export class AurralCard extends LitElement {
           show_volume: "Show volume slider",
           show_devices: "Show the playback device picker",
           show_queue: "Show the queue button",
+          show_library: "Show the library button",
+          library_sort: "Library album order",
         })[schema.name],
     };
   }
@@ -185,14 +229,19 @@ export class AurralCard extends LitElement {
     const entity = Object.keys(hass.states).find(
       (id) => id.startsWith("media_player.") && hass.entities?.[id]?.platform === DOMAIN,
     );
-    return { entity: entity ?? "", show_search: true, show_volume: true, show_devices: true, show_queue: true };
+    return { entity: entity ?? "", show_search: true, show_volume: true, show_devices: true, show_queue: true, show_library: true };
   }
 
   setConfig(config: AurralCardConfig): void {
     if (!config || typeof config.entity !== "string" || !config.entity.startsWith("media_player.")) {
       throw new Error("Pick the Aurral media player entity");
     }
-    this._config = { show_search: true, show_volume: true, show_devices: true, show_queue: true, ...config };
+    this._config = { show_search: true, show_volume: true, show_devices: true, show_queue: true, show_library: true, ...config };
+    // A new album order means a new list.
+    this._albums = [];
+    this._libraryPage = 0;
+    this._libraryMore = false;
+    if (this._libraryOpen) void this._loadLibrary(true);
   }
 
   getCardSize(): number {
@@ -467,7 +516,7 @@ export class AurralCard extends LitElement {
       if (this._entryId) data.config_entry_id = this._entryId;
       await this.hass.callService(DOMAIN, service, data);
       this._status = { ...this._status, [key]: "done" };
-      if (service !== "add_track") {
+      if (service !== "add_track" && service !== "add_album") {
         // Playing again is allowed. Only a library request stays marked as done.
         window.setTimeout(() => {
           const { [key]: _done, ...rest } = this._status;
@@ -535,8 +584,108 @@ export class AurralCard extends LitElement {
     </li>`;
   }
 
+  private async _loadLibrary(reset: boolean): Promise<void> {
+    if (!this.hass || this._libraryLoading) return;
+    this._libraryLoading = true;
+    try {
+      const page = reset ? 1 : this._libraryPage + 1;
+      const data: Record<string, unknown> = { page, page_size: 24, sort: this._config?.library_sort ?? "default" };
+      if (this._entryId) data.config_entry_id = this._entryId;
+      const result = await this.hass.callWS<{ response: LibraryPage }>({
+        type: "call_service",
+        domain: DOMAIN,
+        service: "browse_albums",
+        service_data: data,
+        return_response: true,
+      });
+      this._libraryPage = page;
+      this._albums = reset ? result.response.albums : [...this._albums, ...result.response.albums];
+      this._libraryMore = result.response.has_more;
+      result.response.albums.forEach((album) => void this._loadImage(album.image_path));
+    } catch (err) {
+      this._error = this._message(err);
+    } finally {
+      this._libraryLoading = false;
+    }
+  }
+
+  private _toggleLibrary(): void {
+    this._libraryOpen = !this._libraryOpen;
+    if (this._libraryOpen && !this._albums.length) void this._loadLibrary(true);
+  }
+
+  private _renderLibrary(): TemplateResult | typeof nothing {
+    if (!this._config?.show_library) return nothing;
+    const canPlay = this._supports(FEATURE.PLAY_MEDIA);
+    return html`<div class="device-row">
+        <button
+          class="device"
+          aria-label="Library"
+          aria-expanded=${this._libraryOpen ? "true" : "false"}
+          @click=${this._toggleLibrary}
+        >
+          ${icon(ICON.album)}
+          <span>Library</span>
+        </button>
+      </div>
+      ${this._libraryOpen
+        ? html`${!canPlay && this._albums.length
+              ? html`<div class="empty">Pick a playback device to play an album</div>`
+              : nothing}
+            <div class="grid">
+              ${this._albums.map((album) => {
+                const key = `l${album.library_album_id}`;
+                const src = album.image_path ? this._images[album.image_path] : undefined;
+                return html`<button
+                  class="tile ${this._status[key] ?? ""}"
+                  aria-label=${`Play album ${album.title}`}
+                  ?disabled=${!canPlay || this._status[key] === "busy"}
+                  @click=${() => this._act(key, "play_album", { library_album_id: album.library_album_id })}
+                >
+                  ${src
+                    ? html`<img src=${src} alt="" loading="lazy" />`
+                    : html`<div class="tile-art placeholder">${icon(ICON.note)}</div>`}
+                  <span class="tile-title">${album.title}</span>
+                  <span class="tile-sub">${album.artist ?? ""}</span>
+                </button>`;
+              })}
+            </div>
+            ${this._libraryLoading ? html`<div class="empty">Loading…</div>` : nothing}
+            ${!this._libraryLoading && !this._albums.length
+              ? html`<div class="empty">No albums in the library yet</div>`
+              : nothing}
+            ${this._libraryMore && !this._libraryLoading
+              ? html`<div class="device-row center">
+                  <button class="device" @click=${() => this._loadLibrary(false)}>${icon(ICON.plus)}<span>More albums</span></button>
+                </div>`
+              : nothing}`
+        : nothing}`;
+  }
+
   private _albumRow(album: AlbumResult, index: number): TemplateResult {
     const key = `a${index}`;
+    if (!album.in_library) {
+      return html`<li>
+        ${this._art(album)}
+        <div class="text">
+          <div class="primary-text">${album.title}</div>
+          <div class="secondary-text">${["Album", album.artist].filter(Boolean).join(" · ")}</div>
+        </div>
+        ${this._button(
+          key,
+          "Add album to library",
+          ICON.plus,
+          () =>
+            this._act(key, "add_album", {
+              album_mbid: album.album_mbid,
+              album_name: album.title,
+              artist_mbid: album.artist_mbid,
+              artist_name: album.artist ?? "",
+            }),
+          true,
+        )}
+      </li>`;
+    }
     return html`<li>
       ${this._art(album)}
       <div class="text">
@@ -556,7 +705,10 @@ export class AurralCard extends LitElement {
   private _renderResults(): TemplateResult | typeof nothing {
     if (!this._results) return nothing;
     const tracks = this._results.tracks.filter((t) => t.in_library || t.artist);
-    const albums = this._supports(FEATURE.PLAY_MEDIA) ? this._results.albums.filter((a) => a.in_library) : [];
+    const canPlay = this._supports(FEATURE.PLAY_MEDIA);
+    const albums = this._results.albums.filter((a) =>
+      a.in_library ? canPlay : Boolean(a.album_mbid && a.artist_mbid && a.artist),
+    );
     if (!tracks.length && !albums.length) return html`<div class="empty">No results</div>`;
     return html`<ul class="results">
       ${tracks.map((track, index) => this._trackRow(track, index))}
@@ -651,6 +803,7 @@ export class AurralCard extends LitElement {
         : nothing}
       ${this._renderDevices(stateObj)}
       ${this._renderQueue()}
+      ${this._renderLibrary()}
       ${this._config?.show_volume && this._supports(FEATURE.VOLUME_SET) && Number.isFinite(volume)
         ? html`<label class="volume">
             ${icon(ICON.volume)}
@@ -936,6 +1089,70 @@ export class AurralCard extends LitElement {
     }
     .device-option.selected {
       color: var(--primary-color);
+    }
+    .device-row.center {
+      justify-content: center;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+      gap: 12px;
+      max-height: 520px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .tile {
+      width: auto;
+      height: auto;
+      border-radius: 12px;
+      padding: 8px;
+      background: none;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      text-align: left;
+      gap: 2px;
+      min-width: 0;
+    }
+    .tile img,
+    .tile-art {
+      width: 100%;
+      aspect-ratio: 1;
+      border-radius: 10px;
+      object-fit: cover;
+      background: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
+      margin-bottom: 6px;
+    }
+    .tile-art svg {
+      width: 44px;
+      height: 44px;
+    }
+    .tile-title,
+    .tile-sub {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .tile-sub {
+      color: var(--secondary-text-color);
+      font-size: 0.9em;
+    }
+    .tile.busy img,
+    .tile.busy .tile-art {
+      animation: pulse 1s ease-in-out infinite;
+    }
+    .tile.done img,
+    .tile.done .tile-art {
+      outline: 3px solid var(--success-color, #43a047);
+    }
+    .tile.error img,
+    .tile.error .tile-art {
+      outline: 3px solid var(--error-color, #db4437);
+    }
+    .tile.done,
+    .tile.error {
+      background: none;
+      color: var(--primary-text-color);
     }
     .queue li.current .primary-text {
       color: var(--primary-color);

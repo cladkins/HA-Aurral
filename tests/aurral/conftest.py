@@ -75,6 +75,7 @@ class FakeAurral:
         self.command_ok = True
         self.sockets: list[web.WebSocketResponse] = []
         self.reject_ws_once = False
+        self.library_queries: list[dict[str, str]] = []
         self.stream_requests: list[tuple[str, str, Any, dict[str, str]]] = []
         self.saved_queues: list[dict[str, Any]] = []
         self.play_events: list[tuple[str, dict[str, Any]]] = []
@@ -89,6 +90,7 @@ class FakeAurral:
         add("GET", "/api/library/downloads/active", self.downloads)
         add("POST", "/api/library/downloads/track", self.download_track)
         add("GET", "/api/library", self.library)
+        add("POST", "/api/library/albums/request", self.request_album)
         add("GET", "/api/library/albums/{album_id}", self.album)
         add("GET", "/api/library/albums/{album_id}/cover", self.cover)
         add("GET", "/api/library/tracks", self.tracks)
@@ -188,8 +190,19 @@ class FakeAurral:
     async def library(self, request: web.Request) -> web.Response:
         if not self._authed(request):
             return self._deny()
-        return web.json_response({"kind": "albums", "page": 1, "pageSize": 100, "total": 1, "hasMore": False,
-                                  "albums": [{"id": 57, "title": "The Flood"}, {"id": "bad", "title": "Nope"}]})
+        self.library_queries.append(dict(request.query))
+        page = int(request.query.get("page", "1"))
+        return web.json_response({"kind": "albums", "page": page, "pageSize": 100, "total": 3, "hasMore": page == 1,
+                                  "artists": [{"id": 9, "name": "Oliver Hazard"}],
+                                  "albums": [{"id": 57, "title": "The Flood", "artistId": 9},
+                                             {"id": "bad", "title": "Nope"}]})
+
+    async def request_album(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        if self.download_status == 403:
+            return web.json_response({"error": "Forbidden"}, status=403)
+        return web.json_response({"success": True, "queued": True, "status": "queued", "jobIds": ["j1"]}, status=201)
 
     async def album(self, request: web.Request) -> web.Response:
         if not self._authed(request):

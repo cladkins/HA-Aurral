@@ -85,6 +85,15 @@
         "mp3": "MP3, converted by Aurral",
         "flac": "FLAC, converted by Aurral"
       }
+    },
+    "album_sort": {
+      "options": {
+        "default": "Aurral default",
+        "played": "Recently played",
+        "plays": "Most played",
+        "released": "Newest release",
+        "random": "Random"
+      }
     }
   },
   "services": {
@@ -219,6 +228,54 @@
         "index": {
           "name": "Position",
           "description": "The entry's index from Get queue."
+        }
+      }
+    },
+    "add_album": {
+      "name": "Add album to library",
+      "description": "Asks Aurral to download a whole album and add it to the library.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Aurral account",
+          "description": "Needed only with more than one Aurral account."
+        },
+        "album_mbid": {
+          "name": "Album MusicBrainz ID",
+          "description": "The release group ID from a search result."
+        },
+        "album_name": {
+          "name": "Album",
+          "description": "Album title."
+        },
+        "artist_mbid": {
+          "name": "Artist MusicBrainz ID",
+          "description": "From a search result."
+        },
+        "artist_name": {
+          "name": "Artist",
+          "description": "Artist name."
+        }
+      }
+    },
+    "browse_albums": {
+      "name": "Browse library albums",
+      "description": "Returns one page of albums in the Aurral library.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Aurral account",
+          "description": "Needed only with more than one Aurral account."
+        },
+        "page": {
+          "name": "Page",
+          "description": "Page number, starting at 1."
+        },
+        "page_size": {
+          "name": "Page size",
+          "description": "Albums per page."
+        },
+        "sort": {
+          "name": "Order",
+          "description": "How to order the albums."
         }
       }
     }
