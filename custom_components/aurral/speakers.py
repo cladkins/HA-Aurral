@@ -272,14 +272,17 @@ class SpeakerSession:
         await self._call("media_pause")
         await self._save_queue()
 
+    @property
+    def has_next(self) -> bool:
+        """Whether a skip has somewhere to go."""
+        return self.index + 1 < len(self.queue) or (self.repeat == "all" and bool(self.queue))
+
     async def async_next(self) -> None:
+        if not self.has_next:
+            # Nothing to skip to. Stopping the music here reads as a broken button.
+            return
         self._count_play_if_due()
-        if self.index + 1 < len(self.queue):
-            await self._play_index(self.index + 1)
-        elif self.repeat == "all" and self.queue:
-            await self._play_index(0)
-        else:
-            await self._finish()
+        await self._play_index(self.index + 1 if self.index + 1 < len(self.queue) else 0)
 
     async def async_previous(self) -> None:
         self._count_play_if_due()
