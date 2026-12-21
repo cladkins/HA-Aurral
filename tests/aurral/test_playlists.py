@@ -134,21 +134,26 @@ async def test_aurral_player_gets_only_tracks_it_can_read(hass: HomeAssistant, a
 async def test_options_flow_checks_the_admin_key(hass: HomeAssistant, aurral: FakeAurral) -> None:
     entry = await _entry(hass, aurral, admin=False)
 
-    async def submit(data: dict[str, Any]) -> Any:
+    async def submit(playlists: dict[str, Any], speakers: list[str] | None = None) -> Any:
         result = await hass.config_entries.options.async_init(entry.entry_id)
-        return await hass.config_entries.options.async_configure(result["flow_id"], {"stream_format": "original", **data})
+        assert result["step_id"] == "init"
+        return await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {"speakers_section": {"speakers": speakers or [], "stream_format": "original"}, "playlists_section": playlists},
+        )
 
-    result = await submit({"playlist_users": "mom"})
+    result = await submit({"playlist_users": ["mom"]})
     assert result["errors"] == {"admin_api_key": "admin_key_required"}
-    result = await submit({"playlist_users": "mom", "admin_api_key": API_KEY})
+    result = await submit({"playlist_users": ["mom"], "admin_api_key": API_KEY})
     assert result["errors"] == {"admin_api_key": "not_admin_key"}
-    result = await submit({"playlist_users": "mom", "admin_api_key": "wrong"})
+    result = await submit({"playlist_users": ["mom"], "admin_api_key": "wrong"})
     assert result["errors"] == {"admin_api_key": "invalid_admin_key"}
-    result = await submit({"playlist_users": " Mom, kid ,mom", "admin_api_key": ADMIN_KEY, "speakers": [SPEAKER]})
+    # One name per entry is the intended way. A pasted comma list still works.
+    result = await submit({"playlist_users": [" Mom", "kid, mom"], "admin_api_key": ADMIN_KEY}, [SPEAKER])
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert entry.options == {"speakers": [SPEAKER], "stream_format": "original",
-                             "admin_api_key": ADMIN_KEY, "playlist_users": "mom, kid"}
+                             "admin_api_key": ADMIN_KEY, "playlist_users": ["mom", "kid"]}
     assert entry.runtime_data.playlist_users == ("mom", "kid")
     result = await submit({})
     await hass.async_block_till_done()
@@ -173,3 +178,29 @@ async def test_admin_key_is_redacted_and_read_only(hass: HomeAssistant, aurral: 
                 await call
     assert all(method == "GET" for method, _ in aurral.admin_requests)
     await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_playlists_sensor_counts_and_names_missing_users(hass: HomeAssistant, aurral: FakeAurral) -> None:
+    hass.config.internal_url = HA_URL
+    entry = MockConfigEntry(
+        domain=DOMAIN, title=f"Aurral ({USERNAME})",
+        data={"url": aurral.url, "api_key": API_KEY, "username": USERNAME},
+        # Options saved by version 0.5.0 hold the usernames as one comma-separated string.
+        options={"admin_api_key": ADMIN_KEY, "playlist_users": "mom, kid, grandma"},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.playlist_users == ("mom", "kid", "grandma")
+    state = hass.states.get("sensor.aurral_homeassistant_playlists")
+    assert state.state == "3"
+    assert state.attributes["by_owner"] == {"homeassistant": 1, "kid": 1, "Mom": 1}
+    assert state.attributes["users_without_playlists"] == ["grandma"], "a typo in a username shows up here"
+    assert ADMIN_KEY not in str(state.attributes)
+    await hass.config_entries.async_unload(entry.entry_id)
+
+    plain = await _entry(hass, aurral, admin=False)
+    # Both entries share one title in this test, so the second sensor gets a suffix.
+    states = [s for s in hass.states.async_all("sensor") if s.entity_id.startswith("sensor.aurral_homeassistant_playlists")]
+    assert sorted(s.state for s in states if s.state != "unavailable") == ["1"]
+    await hass.config_entries.async_unload(plain.entry_id)

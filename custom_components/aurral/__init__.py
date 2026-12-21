@@ -35,8 +35,10 @@ from .const import (
     DEFAULT_STREAM_FORMAT,
     DOMAIN,
 )
+from .config_flow import parse_usernames
 from .coordinator import AurralConfigEntry, AurralCoordinator, AurralData
 from .image_view import AurralImageView
+from . import playlists as playlist_ops
 from .player import PlayerConnection
 from .services import async_register_services
 from .speakers import SpeakerSession
@@ -111,11 +113,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AurralConfigEntry) -> bo
 
     if admin_key := entry.options.get(CONF_ADMIN_API_KEY):
         data.admin_client = AurralClient(session, entry.data[CONF_URL], admin_key, read_only=True)
-        data.playlist_users = tuple(
-            name.strip().lower()
-            for name in str(entry.options.get(CONF_PLAYLIST_USERS, "")).split(",")
-            if name.strip()
-        )
+        data.playlist_users = tuple(parse_usernames(entry.options.get(CONF_PLAYLIST_USERS)))
 
     # Bring back the playback device and modes chosen before the last restart.
     data.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
@@ -151,6 +149,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AurralConfigEntry) -> bo
         if isinstance(saved.get("device"), str):
             data.player.preferred_device = saved["device"]
         entry.async_create_background_task(hass, data.player.run(), "aurral_player_channel")
+
+    # The playlist sensor reads this. It refreshes with every few polls.
+    coordinator.playlist_loader = lambda: playlist_ops.async_list(data)
+    await coordinator.async_refresh_playlists()
 
     entry.runtime_data = data
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
