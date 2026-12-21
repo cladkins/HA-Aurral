@@ -278,6 +278,38 @@
           "description": "How to order the albums."
         }
       }
+    },
+    "browse_playlists": {
+      "name": "Browse playlists",
+      "description": "Returns the playlists the integration may play: the account's own, ones shared with it, and those of the usernames set in the options.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Aurral account",
+          "description": "Needed only with more than one Aurral account."
+        }
+      }
+    },
+    "play_playlist": {
+      "name": "Play playlist",
+      "description": "Plays a playlist on the playback device in use.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Aurral account",
+          "description": "Needed only with more than one Aurral account."
+        },
+        "playlist_id": {
+          "name": "Playlist ID",
+          "description": "From Browse playlists."
+        },
+        "shuffle": {
+          "name": "Shuffle",
+          "description": "Start in shuffled order."
+        },
+        "enqueue": {
+          "name": "Queue behavior",
+          "description": "What to do with the current queue."
+        }
+      }
     }
   },
   "exceptions": {
@@ -343,22 +375,42 @@
     },
     "queue_not_editable": {
       "message": "Pick a playback device to change the queue."
+    },
+    "admin_key_failed": {
+      "message": "Aurral refused the admin API key. Check it in the Aurral integration options."
+    },
+    "playlist_not_allowed": {
+      "message": "This playlist is not one the integration may play."
+    },
+    "needs_speaker": {
+      "message": "These songs are in another user's playlist and not in the library. Pick a Home Assistant speaker to play them."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Aurral speakers",
-        "description": "Pick the Home Assistant media players Aurral is allowed to play on. They show up as playback devices on the Aurral media player and card.",
+        "description": "Pick the Home Assistant media players Aurral is allowed to play on, and the Aurral users whose playlists the dashboard card may play.",
         "data": {
           "speakers": "Speakers",
-          "stream_format": "Stream format"
+          "stream_format": "Stream format",
+          "playlist_users": "Playlist users",
+          "admin_api_key": "Admin API key"
         },
         "data_description": {
           "speakers": "Any media player that plays a web address works, including Music Assistant players.",
-          "stream_format": "Original sends the file as stored. Pick MP3 or FLAC when a speaker cannot play your files. MP3 streams cannot seek."
+          "stream_format": "Original sends the file as stored. Pick MP3 or FLAC when a speaker cannot play your files. MP3 streams cannot seek.",
+          "playlist_users": "Aurral usernames, separated by commas. Their playlists appear on the card. Needs the admin API key.",
+          "admin_api_key": "Optional. Aurral only lets an admin read other users' playlists. Find the key in Aurral under Settings, System, General. This key has full control of Aurral and is stored unencrypted, like all integration settings. The integration uses it only to read playlists and stream their tracks."
         }
       }
+    },
+    "error": {
+      "admin_key_required": "Enter the admin API key to read other users' playlists, or clear the usernames.",
+      "invalid_admin_key": "Aurral refused this key.",
+      "not_admin_key": "This key does not have administrator access. Use the admin API key from Settings, System, General.",
+      "invalid_usernames": "Enter up to 50 usernames, separated by commas.",
+      "cannot_connect": "Aurral did not answer."
     }
   }
 }

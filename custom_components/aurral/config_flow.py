@@ -35,8 +35,10 @@ from .api import (
 )
 from .api import STREAM_FORMATS
 from .const import (
+    CONF_ADMIN_API_KEY,
     CONF_API_KEY,
     CONF_PASSWORD,
+    CONF_PLAYLIST_USERS,
     CONF_SPEAKERS,
     CONF_STREAM_FORMAT,
     CONF_URL,
@@ -201,16 +203,49 @@ class AurralConfigFlow(ConfigFlow, domain=DOMAIN):
 class AurralOptionsFlow(OptionsFlowWithReload):
     """Choose the Home Assistant speakers Aurral can play on."""
 
+    async def _check_admin_key(self, key: str) -> str | None:
+        """Return an error key, or None when the key is an admin key Aurral accepts."""
+        try:
+            client = AurralClient(
+                async_get_clientsession(self.hass), self.config_entry.data[CONF_URL], key, read_only=True
+            )
+            user = await client.me()
+        except AurralAuthError:
+            return "invalid_admin_key"
+        except (AurralError, InvalidInput):
+            return "cannot_connect"
+        return None if user.get("role") == "admin" else "not_admin_key"
+
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(
-                data={
+            admin_key = str(user_input.get(CONF_ADMIN_API_KEY) or "").strip()
+            names = [
+                name.strip().lower()
+                for name in str(user_input.get(CONF_PLAYLIST_USERS) or "").split(",")
+                if name.strip()
+            ]
+            if any(len(name) > 64 or not name.isprintable() for name in names) or len(names) > 50:
+                errors[CONF_PLAYLIST_USERS] = "invalid_usernames"
+            elif names and not admin_key:
+                errors[CONF_ADMIN_API_KEY] = "admin_key_required"
+            elif admin_key and (error := await self._check_admin_key(admin_key)):
+                errors[CONF_ADMIN_API_KEY if error != "cannot_connect" else "base"] = error
+            if not errors:
+                data: dict[str, Any] = {
                     CONF_SPEAKERS: list(user_input.get(CONF_SPEAKERS, [])),
                     CONF_STREAM_FORMAT: user_input.get(CONF_STREAM_FORMAT, DEFAULT_STREAM_FORMAT),
                 }
-            )
+                if admin_key:
+                    data[CONF_ADMIN_API_KEY] = admin_key
+                    data[CONF_PLAYLIST_USERS] = ", ".join(dict.fromkeys(names))
+                return self.async_create_entry(data=data)
         schema = vol.Schema(
             {
+                vol.Optional(CONF_PLAYLIST_USERS): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.TEXT)
+                ),
+                vol.Optional(CONF_ADMIN_API_KEY): _SECRET,
                 vol.Optional(CONF_SPEAKERS, default=[]): EntitySelector(
                     EntitySelectorConfig(domain="media_player", multiple=True)
                 ),
@@ -225,5 +260,8 @@ class AurralOptionsFlow(OptionsFlowWithReload):
         )
         return self.async_show_form(
             step_id="init",
-            data_schema=self.add_suggested_values_to_schema(schema, self.config_entry.options),
+            data_schema=self.add_suggested_values_to_schema(
+                schema, user_input or self.config_entry.options
+            ),
+            errors=errors,
         )

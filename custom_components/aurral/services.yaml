@@ -183,3 +183,33 @@ browse_albums:
             - plays
             - released
             - random
+browse_playlists:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: aurral
+play_playlist:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: aurral
+    playlist_id:
+      required: true
+      selector:
+        text:
+    shuffle:
+      default: false
+      selector:
+        boolean:
+    enqueue:
+      default: replace
+      selector:
+        select:
+          translation_key: enqueue
+          options:
+            - replace
+            - play
+            - next
+            - add

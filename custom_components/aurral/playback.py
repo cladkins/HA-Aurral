@@ -63,22 +63,56 @@ def _library_tracks(items: list[dict[str, Any]], album: dict[str, Any], album_id
     return tracks
 
 
-def _connect_track(track: QueueTrack) -> dict[str, Any]:
-    """Build a player channel track for an Aurral player."""
-    return {
+def _connect_track(track: QueueTrack) -> dict[str, Any] | None:
+    """Build a player channel track for an Aurral player.
+
+    An Aurral player fetches audio as its own account, so it cannot play a
+    track that only the admin key can read. Those return None.
+    """
+    base = {
         "entryId": f"ha:{uuid.uuid4().hex}",
-        "id": str(track.track_id),
         "title": track.title,
         "artist": track.artist,
         "album": track.album,
-        "src": f"/library/file-stream/{track.album_id}/{track.track_id}",
         "artwork": track.artwork,
-        "artworkSource": "album",
+        "artworkSource": "album" if track.artwork else None,
         "durationMs": int(track.duration * 1000) if track.duration else None,
         "recordHistory": True,
-        "libraryTrackId": track.track_id,
-        "libraryAlbumId": track.album_id,
     }
+    if track.in_library:
+        return {
+            **base,
+            "id": str(track.track_id),
+            "src": f"/library/file-stream/{track.album_id}/{track.track_id}",
+            "libraryTrackId": track.track_id,
+            "libraryAlbumId": track.album_id,
+        }
+    if track.stream_path is None or track.job_id is None:
+        return None
+    return {**base, "id": track.job_id, "src": track.stream_path}
+
+
+async def async_play_tracks(
+    data: AurralData, tracks: list[QueueTrack], *, enqueue: str = "replace", shuffle: bool = False
+) -> None:
+    """Play these tracks on the speaker or Aurral player in use."""
+    if not tracks:
+        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="nothing_playable")
+    if data.speakers.target is not None:
+        if shuffle:
+            tracks = random.sample(tracks, len(tracks))
+        await data.speakers.async_enqueue(tracks, enqueue)
+        return
+    if data.player is None:
+        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="live_control_off")
+    connect = [t for t in map(_connect_track, tracks) if t is not None]
+    if not connect:
+        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="needs_speaker")
+    command_type = ENQUEUE_COMMANDS.get(enqueue, "play_queue")
+    command: dict[str, Any] = {"type": command_type, "tracks": connect}
+    if command_type == "play_queue" and shuffle:
+        command["shuffle"] = True
+    await async_send(data, command)
 
 
 async def async_play(
@@ -105,16 +139,7 @@ async def async_play(
         tracks = [t for t in tracks if t.track_id == track_id]
     if not tracks:
         raise HomeAssistantError(translation_domain=DOMAIN, translation_key="nothing_playable")
-    if on_speaker:
-        if shuffle:
-            random.shuffle(tracks)
-        await data.speakers.async_enqueue(tracks, enqueue)
-        return
-    command_type = ENQUEUE_COMMANDS.get(enqueue, "play_queue")
-    command: dict[str, Any] = {"type": command_type, "tracks": [_connect_track(t) for t in tracks]}
-    if command_type == "play_queue" and shuffle:
-        command["shuffle"] = True
-    await async_send(data, command)
+    await async_play_tracks(data, tracks, enqueue=enqueue, shuffle=shuffle)
 
 
 async def async_send(data: AurralData, command: dict[str, Any]) -> None:

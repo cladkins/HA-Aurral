@@ -47,22 +47,37 @@ ENDED_STATES = {"idle", "off", "standby", "paused"}
 
 @dataclass(frozen=True)
 class QueueTrack:
-    """One library track in the speaker queue."""
+    """One track in the speaker queue: a library track or a playlist track.
 
-    album_id: int
-    track_id: int
+    A library track has album_id and track_id. A playlist track that is not in
+    the library has job_id, and admin says which key its audio needs.
+    """
+
+    album_id: int | None
+    track_id: int | None
     title: str
     artist: str
     album: str
     duration: float | None
+    job_id: str | None = None
+    admin: bool = False
 
     @property
-    def stream_path(self) -> str:
-        return library_stream_path(self.album_id, self.track_id)
+    def in_library(self) -> bool:
+        return self.album_id is not None and self.track_id is not None
 
     @property
-    def artwork(self) -> str:
-        return f"/library/albums/{self.album_id}/cover"
+    def stream_path(self) -> str | None:
+        """The Aurral stream path, without /api. None for a track only the admin key can read."""
+        if self.in_library:
+            return library_stream_path(self.album_id, self.track_id)
+        if self.job_id is not None and not self.admin:
+            return f"/playlists/stream/{quote(self.job_id, safe='')}"
+        return None
+
+    @property
+    def artwork(self) -> str | None:
+        return f"/library/albums/{self.album_id}/cover" if self.album_id is not None else None
 
     @classmethod
     def from_saved(cls, raw: Any) -> QueueTrack | None:
@@ -327,12 +342,18 @@ class SpeakerSession:
 
     def stream_url(self, track: QueueTrack) -> str:
         """A signed, expiring Home Assistant URL for the track. No Aurral secret is in it."""
-        path = f"/api/aurral/stream/{quote(self.entry_id, safe='')}/{track.album_id}/{track.track_id}"
+        entry = quote(self.entry_id, safe="")
+        if track.in_library:
+            path = f"/api/aurral/stream/{entry}/{track.album_id}/{track.track_id}"
+        else:
+            path = f"/api/aurral/stream_job/{entry}/{quote(track.job_id or '', safe='')}"
         if self.stream_format != "original":
             path += "?" + urlencode({"format": self.stream_format})
         return self._signed(path)
 
-    def artwork_url(self, track: QueueTrack) -> str:
+    def artwork_url(self, track: QueueTrack) -> str | None:
+        if track.artwork is None:
+            return None
         query = urlencode({"path": track.artwork})
         return self._signed(f"/api/aurral/image/{quote(self.entry_id, safe='')}?{query}")
 
@@ -353,13 +374,13 @@ class SpeakerSession:
                 ATTR_MEDIA_CONTENT_TYPE: MediaType.MUSIC,
                 ATTR_MEDIA_EXTRA: {
                     "title": track.title,
-                    "thumb": artwork,
+                    **({"thumb": artwork} if artwork else {}),
                     "metadata": {
                         "metadataType": 3,
                         "title": track.title,
                         "artist": track.artist,
                         "albumName": track.album,
-                        "images": [{"url": artwork}],
+                        **({"images": [{"url": artwork}]} if artwork else {}),
                     },
                 },
             },
@@ -392,7 +413,7 @@ class SpeakerSession:
 
     def _fields(self, track: QueueTrack) -> dict[str, Any]:
         return {
-            "trackId": str(track.track_id),
+            "trackId": str(track.track_id if track.track_id is not None else track.job_id),
             "title": track.title,
             "artist": track.artist,
             "album": track.album,
@@ -403,7 +424,10 @@ class SpeakerSession:
     async def _report_start(self, track: QueueTrack) -> None:
         await self._save_queue()
         try:
-            await self.client.now_playing({**self._fields(track), "streamPath": track.stream_path})
+            fields = self._fields(track)
+            if track.stream_path:
+                fields["streamPath"] = track.stream_path
+            await self.client.now_playing(fields)
         except AurralError as err:
             _LOGGER.debug("Aurral now playing update failed: %s", type(err).__name__)
 
@@ -413,9 +437,21 @@ class SpeakerSession:
         state = self.target_state
         name = state.name if state else "speaker"
         try:
+            # Aurral's saved queue belongs to this account, so it can only hold tracks
+            # this account can read. Tracks that need the admin key are left out.
+            paths: list[str] = []
+            current = 0
+            for position, track in enumerate(self.queue):
+                if track.stream_path is None:
+                    continue
+                if position <= self.index:
+                    current = len(paths)
+                paths.append(track.stream_path)
+            if not paths:
+                return
             await self.client.save_play_queue(
-                [track.stream_path for track in self.queue],
-                self.index,
+                paths,
+                current,
                 int(self.elapsed * 1000),
                 f"Home Assistant: {name}",
             )

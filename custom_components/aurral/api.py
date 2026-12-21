@@ -38,6 +38,7 @@ _IMAGE_PATH_RE = re.compile(
     r")$"
 )
 _IMAGE_QUERY_RE = re.compile(r"^[A-Za-z0-9=&._-]{0,200}$")
+_OPAQUE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _RANGE_RE = re.compile(r"^bytes=\d{0,15}-\d{0,15}$")
 STREAM_FORMATS = ("original", "mp3", "flac")
 # Album page orders from the documented app contract.
@@ -124,6 +125,13 @@ def validate_library_id(value: Any) -> int:
     return number
 
 
+def validate_opaque_id(value: Any) -> str:
+    """Playlist and playlist track IDs are short opaque strings."""
+    if not isinstance(value, str) or not _OPAQUE_ID_RE.fullmatch(value) or value in (".", ".."):
+        raise InvalidInput("invalid_id")
+    return value
+
+
 def validate_mbid(value: Any) -> str | None:
     """MusicBrainz IDs are UUIDs. Empty values become None."""
     if value is None or value == "":
@@ -170,10 +178,20 @@ def redact(text: Any, *secrets: str | None) -> str:
 class AurralClient:
     """Thin async client for one Aurral server and one account."""
 
-    def __init__(self, session: aiohttp.ClientSession, base_url: str, api_key: str) -> None:
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        base_url: str,
+        api_key: str,
+        *,
+        read_only: bool = False,
+    ) -> None:
         self._session = session
         self.base_url = normalize_base_url(base_url)
         self._api_key = api_key
+        # A read-only client refuses every request that could change Aurral.
+        # The admin API key is only ever used through one of these.
+        self.read_only = read_only
 
     @property
     def websocket_url(self) -> str:
@@ -190,6 +208,8 @@ class AurralClient:
         use_key: bool = True,
         ok: tuple[int, ...] = (200,),
     ) -> Any:
+        if self.read_only and method != "GET":
+            raise AurralPermissionError("This client is read-only")
         headers = {"Accept": "application/json"}
         if bearer:
             headers["Authorization"] = f"Bearer {bearer}"
@@ -230,6 +250,17 @@ class AurralClient:
         if isinstance(version, bool) or version not in SUPPORTED_API_VERSIONS:
             raise AurralVersionError(version)
         return body
+
+    async def playlists(self) -> list[dict[str, Any]]:
+        """The playlists this key can see. An admin key sees every user's."""
+        body = await self._request("GET", "/api/playlists/status")
+        items = body.get("staticPlaylists") if isinstance(body, dict) else None
+        return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+    async def playlist_tracks(self, playlist_id: Any) -> list[dict[str, Any]]:
+        safe = validate_opaque_id(playlist_id)
+        body = await self._request("GET", f"/api/playlists/jobs/{quote(safe, safe='')}")
+        return [item for item in body if isinstance(item, dict)] if isinstance(body, list) else []
 
     async def me(self) -> dict[str, Any]:
         """Return the user the API key belongs to."""
@@ -368,17 +399,24 @@ class AurralClient:
         """Record one play in the account's listening history."""
         await self._request("POST", "/api/play-events", json=fields, ok=(200, 201))
 
+    def open_stream(self, album_id: Any, track_id: Any, **kwargs: Any) -> Any:
+        """Open a library track's audio stream. The caller relays the body."""
+        return self._open_stream(f"/api{library_stream_path(album_id, track_id)}", **kwargs)
+
+    def open_job_stream(self, job_id: Any, **kwargs: Any) -> Any:
+        """Open a playlist track's audio stream. The caller relays the body."""
+        safe = validate_opaque_id(job_id)
+        return self._open_stream(f"/api/playlists/stream/{quote(safe, safe='')}", **kwargs)
+
     @asynccontextmanager
-    async def open_stream(
+    async def _open_stream(
         self,
-        album_id: Any,
-        track_id: Any,
+        path: str,
         *,
         method: str = "GET",
         range_header: str | None = None,
         stream_format: str = "original",
     ) -> AsyncIterator[aiohttp.ClientResponse]:
-        """Open a library track's audio stream. The caller relays the body."""
         if method not in ("GET", "HEAD") or stream_format not in STREAM_FORMATS:
             raise InvalidInput("invalid_stream_request")
         headers = {"X-Api-Key": self._api_key}
@@ -387,7 +425,7 @@ class AurralClient:
                 raise InvalidInput("invalid_range")
             headers["Range"] = range_header
         params = {} if stream_format == "original" else {"format": stream_format}
-        url = f"{self.base_url}/api{library_stream_path(album_id, track_id)}"
+        url = f"{self.base_url}{path}"
         try:
             async with self._session.request(
                 method, url, headers=headers, params=params, timeout=STREAM_TIMEOUT, allow_redirects=False

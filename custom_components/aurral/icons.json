@@ -36,6 +36,12 @@
     },
     "browse_albums": {
       "service": "mdi:image-album"
+    },
+    "browse_playlists": {
+      "service": "mdi:playlist-music"
+    },
+    "play_playlist": {
+      "service": "mdi:playlist-play"
     }
   }
 }

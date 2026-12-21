@@ -67,6 +67,7 @@ export interface AurralCardConfig {
   show_devices?: boolean;
   show_queue?: boolean;
   show_library?: boolean;
+  show_playlists?: boolean;
   library_sort?: "default" | "played" | "plays" | "released" | "random";
 }
 
@@ -74,6 +75,14 @@ interface LibraryAlbum {
   library_album_id: number;
   title: string;
   artist: string | null;
+  image_path?: string;
+}
+
+interface PlaylistRow {
+  playlist_id: string;
+  name: string;
+  owner: string | null;
+  track_count: number | null;
   image_path?: string;
 }
 
@@ -177,6 +186,9 @@ export class AurralCard extends LitElement {
   @state() private _libraryMore = false;
   @state() private _libraryLoading = false;
   private _libraryPage = 0;
+  @state() private _playlistsOpen = false;
+  @state() private _playlists?: PlaylistRow[];
+  @state() private _playlistsLoading = false;
   private _timer?: number;
   private _searchSeq = 0;
 
@@ -194,6 +206,7 @@ export class AurralCard extends LitElement {
         { name: "show_devices", default: true, selector: { boolean: {} } },
         { name: "show_queue", default: true, selector: { boolean: {} } },
         { name: "show_library", default: true, selector: { boolean: {} } },
+        { name: "show_playlists", default: true, selector: { boolean: {} } },
         {
           name: "library_sort",
           default: "default",
@@ -220,6 +233,7 @@ export class AurralCard extends LitElement {
           show_devices: "Show the playback device picker",
           show_queue: "Show the queue button",
           show_library: "Show the library button",
+          show_playlists: "Show the playlists button",
           library_sort: "Library album order",
         })[schema.name],
     };
@@ -229,14 +243,14 @@ export class AurralCard extends LitElement {
     const entity = Object.keys(hass.states).find(
       (id) => id.startsWith("media_player.") && hass.entities?.[id]?.platform === DOMAIN,
     );
-    return { entity: entity ?? "", show_search: true, show_volume: true, show_devices: true, show_queue: true, show_library: true };
+    return { entity: entity ?? "", show_search: true, show_volume: true, show_devices: true, show_queue: true, show_library: true, show_playlists: true };
   }
 
   setConfig(config: AurralCardConfig): void {
     if (!config || typeof config.entity !== "string" || !config.entity.startsWith("media_player.")) {
       throw new Error("Pick the Aurral media player entity");
     }
-    this._config = { show_search: true, show_volume: true, show_devices: true, show_queue: true, show_library: true, ...config };
+    this._config = { show_search: true, show_volume: true, show_devices: true, show_queue: true, show_library: true, show_playlists: true, ...config };
     // A new album order means a new list.
     this._albums = [];
     this._libraryPage = 0;
@@ -609,6 +623,84 @@ export class AurralCard extends LitElement {
     }
   }
 
+  private async _loadPlaylists(): Promise<void> {
+    if (!this.hass || this._playlistsLoading) return;
+    this._playlistsLoading = true;
+    try {
+      const data: Record<string, unknown> = {};
+      if (this._entryId) data.config_entry_id = this._entryId;
+      const result = await this.hass.callWS<{ response: { playlists: PlaylistRow[] } }>({
+        type: "call_service",
+        domain: DOMAIN,
+        service: "browse_playlists",
+        service_data: data,
+        return_response: true,
+      });
+      this._playlists = result.response.playlists;
+      result.response.playlists.forEach((row) => void this._loadImage(row.image_path));
+    } catch (err) {
+      this._error = this._message(err);
+      this._playlists = this._playlists ?? [];
+    } finally {
+      this._playlistsLoading = false;
+    }
+  }
+
+  private _togglePlaylists(): void {
+    this._playlistsOpen = !this._playlistsOpen;
+    if (this._playlistsOpen) void this._loadPlaylists();
+  }
+
+  private _renderPlaylists(): TemplateResult | typeof nothing {
+    if (!this._config?.show_playlists) return nothing;
+    const canPlay = this._supports(FEATURE.PLAY_MEDIA);
+    const rows = this._playlists;
+    return html`<div class="device-row">
+        <button
+          class="device"
+          aria-label="Playlists"
+          aria-expanded=${this._playlistsOpen ? "true" : "false"}
+          @click=${this._togglePlaylists}
+        >
+          ${icon(ICON.queue)}
+          <span>Playlists</span>
+        </button>
+      </div>
+      ${this._playlistsOpen
+        ? this._playlistsLoading && !rows
+          ? html`<div class="empty">Loading…</div>`
+          : rows && rows.length
+            ? html`${!canPlay ? html`<div class="empty">Pick a playback device to play a playlist</div>` : nothing}
+                <ul class="results">
+                  ${rows.map((row) => {
+                    const key = `p${row.playlist_id}`;
+                    const songs =
+                      row.track_count === null ? "" : `${row.track_count} ${row.track_count === 1 ? "song" : "songs"}`;
+                    return html`<li>
+                      ${this._art(row)}
+                      <div class="text">
+                        <div class="primary-text">${row.name}</div>
+                        <div class="secondary-text">${[row.owner, songs].filter(Boolean).join(" · ")}</div>
+                      </div>
+                      ${canPlay
+                        ? html`${this._button(`${key}s`, `Shuffle ${row.name}`, ICON.shuffle, () =>
+                              this._act(`${key}s`, "play_playlist", { playlist_id: row.playlist_id, shuffle: true }),
+                            )}
+                            ${this._button(
+                              key,
+                              `Play ${row.name}`,
+                              ICON.play,
+                              () => this._act(key, "play_playlist", { playlist_id: row.playlist_id }),
+                              true,
+                            )}`
+                        : nothing}
+                    </li>`;
+                  })}
+                </ul>`
+            : html`<div class="empty">No playlists yet. Add usernames in the Aurral integration options.</div>`
+        : nothing}`;
+  }
+
   private _toggleLibrary(): void {
     this._libraryOpen = !this._libraryOpen;
     if (this._libraryOpen && !this._albums.length) void this._loadLibrary(true);
@@ -804,6 +896,7 @@ export class AurralCard extends LitElement {
       ${this._renderDevices(stateObj)}
       ${this._renderQueue()}
       ${this._renderLibrary()}
+      ${this._renderPlaylists()}
       ${this._config?.show_volume && this._supports(FEATURE.VOLUME_SET) && Number.isFinite(volume)
         ? html`<label class="volume">
             ${icon(ICON.volume)}

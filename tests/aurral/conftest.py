@@ -10,6 +10,26 @@ from aiohttp import WSMsgType, web
 import pytest
 
 API_KEY = "test-api-key-0123456789"
+ADMIN_KEY = "admin-api-key-9876543210"
+ADMIN_USER = {"id": -1, "username": "admin", "role": "admin", "permissions": {"accessPlaylists": True}}
+PLAYLISTS = [
+    {"id": "pl-ha", "name": "HA Mix", "ownerUserId": 7, "ownerUsername": "homeassistant", "trackCount": 1},
+    {"id": "pl-mom", "name": "Mom's Favorites", "ownerUserId": 2, "ownerUsername": "Mom", "trackCount": 3},
+    {"id": "pl-kid", "name": "Kid Jams", "ownerUserId": 3, "ownerUsername": "kid", "trackCount": 1},
+    {"id": "pl-dad", "name": "Dad Rock", "ownerUserId": 4, "ownerUsername": "dad", "trackCount": 9},
+]
+PLAYLIST_TRACKS = {
+    "pl-ha": [{"id": "job-ha", "status": "done", "trackName": "Own Song", "artistName": "Me", "albumName": "Mine", "durationMs": 100000}],
+    "pl-mom": [
+        {"id": "job-1", "status": "done", "trackName": "Dandelion", "artistName": "Oliver Hazard", "albumName": "The Flood",
+         "durationMs": 190700, "libraryTrackId": 119, "libraryAlbumId": 57},
+        {"id": "job-2", "status": "done", "trackName": "Only Hers", "artistName": "Someone", "albumName": "Elsewhere", "durationMs": 200000},
+        {"id": "job-3", "status": "saved", "trackName": "No File", "artistName": "Nobody"},
+        {"id": "../../settings", "status": "done", "trackName": "Bad Id", "artistName": "X"},
+    ],
+    "pl-kid": [{"id": "job-k", "status": "done", "trackName": "Kid Song", "artistName": "Kid Band", "durationMs": 90000}],
+    "pl-dad": [{"id": "job-d", "status": "done", "trackName": "Dad Song", "artistName": "Dad Band"}],
+}
 PASSWORD = "correct horse battery"
 USERNAME = "homeassistant"
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
@@ -75,6 +95,7 @@ class FakeAurral:
         self.command_ok = True
         self.sockets: list[web.WebSocketResponse] = []
         self.reject_ws_once = False
+        self.admin_requests: list[tuple[str, str]] = []
         self.library_queries: list[dict[str, str]] = []
         self.stream_requests: list[tuple[str, str, Any, dict[str, str]]] = []
         self.saved_queues: list[dict[str, Any]] = []
@@ -99,18 +120,60 @@ class FakeAurral:
         add("PUT", "/api/play-queue", self.save_queue)
         add("POST", "/api/play-events", self.play_event)
         add("POST", "/api/play-events/now-playing", self.play_event)
+        add("GET", "/api/playlists/status", self.playlist_status)
+        add("GET", "/api/playlists/jobs/{playlist_id}", self.playlist_jobs)
+        add("GET", "/api/playlists/stream/{job_id}", self.playlist_stream)
+        add("GET", "/api/playlists/artwork/{playlist_id}", self.playlist_artwork)
         add("GET", "/ws", self.websocket)
 
     @web.middleware
     async def _record(self, request: web.Request, handler: Any) -> web.StreamResponse:
         body = await request.json() if request.can_read_body else None
         self.requests.append((request.method, request.path, body))
-        if API_KEY in str(request.rel_url):
+        if API_KEY in str(request.rel_url) or ADMIN_KEY in str(request.rel_url):
             self.keys_in_urls += 1
+        if request.headers.get("X-Api-Key") == ADMIN_KEY:
+            self.admin_requests.append((request.method, request.path))
         return await handler(request)
 
     def _authed(self, request: web.Request) -> bool:
-        return request.headers.get("X-Api-Key") == API_KEY
+        return request.headers.get("X-Api-Key") in (API_KEY, ADMIN_KEY)
+
+    def _is_admin(self, request: web.Request) -> bool:
+        return request.headers.get("X-Api-Key") == ADMIN_KEY
+
+    def _can_see(self, request: web.Request, playlist_id: str) -> bool:
+        return self._is_admin(request) or playlist_id == "pl-ha"
+
+    async def playlist_status(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        visible = [p for p in PLAYLISTS if self._can_see(request, p["id"])]
+        return web.json_response({"flows": [], "staticPlaylists": visible})
+
+    async def playlist_jobs(self, request: web.Request) -> web.Response:
+        playlist_id = request.match_info["playlist_id"]
+        if not self._authed(request):
+            return self._deny()
+        if not self._can_see(request, playlist_id) or playlist_id not in PLAYLIST_TRACKS:
+            return web.json_response({"error": "Playlist not found"}, status=404)
+        return web.json_response(PLAYLIST_TRACKS[playlist_id])
+
+    async def playlist_stream(self, request: web.Request) -> web.Response:
+        job = request.match_info["job_id"]
+        if not self._authed(request):
+            return self._deny()
+        owner = next((pid for pid, tracks in PLAYLIST_TRACKS.items() if any(t["id"] == job for t in tracks)), None)
+        if owner is None or not self._can_see(request, owner):
+            return web.json_response({"error": "Track not found"}, status=404)
+        return web.Response(body=AUDIO, content_type="audio/mpeg", headers={"Accept-Ranges": "bytes"})
+
+    async def playlist_artwork(self, request: web.Request) -> web.Response:
+        if not self._authed(request):
+            return self._deny()
+        if not self._can_see(request, request.match_info["playlist_id"]):
+            return web.json_response({"error": "Forbidden"}, status=403)
+        return web.Response(body=PNG, content_type="image/png")
 
     def _deny(self) -> web.Response:
         return web.json_response({"error": "Unauthorized"}, status=401)
@@ -123,7 +186,7 @@ class FakeAurral:
     async def me(self, request: web.Request) -> web.Response:
         if not self._authed(request):
             return self._deny()
-        return web.json_response({"user": self.user, "expiresAt": None})
+        return web.json_response({"user": ADMIN_USER if self._is_admin(request) else self.user, "expiresAt": None})
 
     async def login(self, request: web.Request) -> web.Response:
         body = await request.json()
