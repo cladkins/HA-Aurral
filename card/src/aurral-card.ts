@@ -75,6 +75,8 @@ export interface AurralCardConfig {
   show_search?: boolean;
   show_volume?: boolean;
   show_devices?: boolean;
+  /** Playback device this card sends music to when it starts playback. */
+  default_device?: string;
   show_queue?: boolean;
   show_library?: boolean;
   show_playlists?: boolean;
@@ -212,6 +214,7 @@ export class AurralCard extends LitElement {
         { name: "show_search", default: true, selector: { boolean: {} } },
         { name: "show_volume", default: true, selector: { boolean: {} } },
         { name: "show_devices", default: true, selector: { boolean: {} } },
+        { name: "default_device", selector: { text: {} } },
         { name: "show_queue", default: true, selector: { boolean: {} } },
         { name: "show_library", default: true, selector: { boolean: {} } },
         { name: "show_playlists", default: true, selector: { boolean: {} } },
@@ -239,10 +242,16 @@ export class AurralCard extends LitElement {
           show_search: "Show the Search button",
           show_volume: "Show the volume slider",
           show_devices: "Show the playback device chips",
+          default_device: "Default playback device (optional)",
           show_queue: "Show the Queue button",
           show_library: "Show the Library button",
           show_playlists: "Show the Playlists button",
           library_sort: "Library album order",
+        })[schema.name],
+      computeHelper: (schema: { name: string }) =>
+        ({
+          default_device:
+            "Music started from this card goes to this device. Type the name as the device chip shows it, for example Kitchen. Leave empty to keep the device in use.",
         })[schema.name],
     };
   }
@@ -350,6 +359,7 @@ export class AurralCard extends LitElement {
           >
             ${icon(name === current ? ICON.check : ICON.speaker)}
             <span>${name}</span>
+            ${name === this._defaultDevice ? html`<span class="chip-default">default</span>` : nothing}
           </button>`,
       )}
     </div>`;
@@ -472,6 +482,42 @@ export class AurralCard extends LitElement {
         : nothing}`;
   }
 
+  /** The card's default device, when one is set and the player offers it. */
+  private get _defaultDevice(): string {
+    const wanted = (this._config?.default_device ?? "").trim().toLowerCase();
+    const list = this._stateObj?.attributes.source_list;
+    if (!wanted || !Array.isArray(list)) return "";
+    const match = list.find((name) => typeof name === "string" && name.trim().toLowerCase() === wanted);
+    return typeof match === "string" ? match : "";
+  }
+
+  /**
+   * Point the player at this card's default device before the card starts playback.
+   * Music that is already on, or paused, somewhere else stays there unless the card
+   * replaces what is playing.
+   */
+  private async _useDefaultDevice(replacing: boolean): Promise<void> {
+    const stateObj = this._stateObj;
+    const name = this._defaultDevice;
+    if (!stateObj || !name || stateObj.attributes.source === name) return;
+    const busy = stateObj.state === "playing" || stateObj.state === "paused" || stateObj.state === "buffering";
+    if (busy && !replacing) return;
+    if (!this._supports(FEATURE.SELECT_SOURCE)) return;
+    await this.hass!.callService("media_player", "select_source", { entity_id: this._config!.entity, source: name });
+  }
+
+  private async _playPause(playing: boolean): Promise<void> {
+    if (!playing) {
+      try {
+        await this._useDefaultDevice(false);
+      } catch (err) {
+        this._error = this._message(err);
+        return;
+      }
+    }
+    await this._player(playing ? "media_pause" : "media_play");
+  }
+
   private async _selectDevice(name: string): Promise<void> {
     await this._player("select_source", { source: name });
   }
@@ -532,6 +578,7 @@ export class AurralCard extends LitElement {
     if (this._status[key] === "busy" || !this.hass) return;
     this._status = { ...this._status, [key]: "busy" };
     try {
+      if (service.startsWith("play_")) await this._useDefaultDevice(data.enqueue === undefined);
       if (this._entryId) data.config_entry_id = this._entryId;
       await this.hass.callService(DOMAIN, service, data);
       this._status = { ...this._status, [key]: "done" };
@@ -812,7 +859,7 @@ export class AurralCard extends LitElement {
       <button
         class="main"
         aria-label=${playing ? "Pause" : "Play"}
-        @click=${() => this._player(playing ? "media_pause" : "media_play")}
+        @click=${() => this._playPause(playing)}
       >
         ${icon(playing ? ICON.pause : ICON.play)}
       </button>
@@ -917,7 +964,7 @@ export class AurralCard extends LitElement {
         ? html`<button
             class="action primary"
             aria-label=${playing ? "Pause" : "Play"}
-            @click=${() => this._player(playing ? "media_pause" : "media_play")}
+            @click=${() => this._playPause(playing)}
           >
             ${icon(playing ? ICON.pause : ICON.play)}
           </button>`
@@ -1111,6 +1158,14 @@ export class AurralCard extends LitElement {
     .chip svg {
       width: 20px;
       height: 20px;
+    }
+    .chip-default {
+      font-size: 0.75em;
+      opacity: 0.75;
+      border: 1px solid currentColor;
+      border-radius: 10px;
+      padding: 0 6px;
+      line-height: 1.5;
     }
     .chip.selected,
     .chip.selected[disabled] {
