@@ -1,0 +1,338 @@
+"""REST client for the Aurral JSON API.
+
+Only routes from the documented app contract (version 2) are used here, plus
+the listed stream-token and logout routes. The API key travels in the
+X-Api-Key header and never in a URL.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from typing import Any
+from urllib.parse import quote, urlsplit
+
+import aiohttp
+
+from .const import SUPPORTED_API_VERSIONS
+
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=20)
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_TEXT_LENGTH = 300
+
+_MBID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
+)
+# Image paths the integration is willing to fetch from Aurral with credentials.
+_IMAGE_PATH_RE = re.compile(
+    r"^/(?:api/)?(?:"
+    r"library/albums/\d{1,12}/cover"
+    r"|library/artists/\d{1,12}/cover"
+    r"|library/artwork/album/\d{1,12}"
+    r"|image-proxy/[A-Za-z0-9._-]{1,200}"
+    r"|artists/release-group/[0-9a-fA-F-]{36}/cover/image"
+    r"|artists/[0-9a-fA-F-]{36}/image"
+    r"|playlists/artwork/[A-Za-z0-9._:-]{1,128}"
+    r")$"
+)
+_IMAGE_QUERY_RE = re.compile(r"^[A-Za-z0-9=&._-]{0,200}$")
+
+
+class AurralError(Exception):
+    """Base error for the Aurral client."""
+
+
+class AurralConnectionError(AurralError):
+    """The server did not answer."""
+
+
+class AurralAuthError(AurralError):
+    """The credential was refused."""
+
+
+class AurralPermissionError(AurralError):
+    """The account lacks a permission."""
+
+
+class AurralVersionError(AurralError):
+    """The server speaks an API version this integration has not been tested with."""
+
+    def __init__(self, found: Any) -> None:
+        super().__init__(f"Unsupported Aurral API version: {found!r}")
+        self.found = found
+
+
+class AurralApiError(AurralError):
+    """The server answered with an error."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(f"Aurral returned {status}: {message}")
+        self.status = status
+        self.message = message
+
+
+class InvalidInput(AurralError, ValueError):
+    """A value failed validation before any request was made."""
+
+
+def normalize_base_url(raw: str) -> str:
+    """Validate the Aurral address and return it without a trailing slash."""
+    value = (raw or "").strip()
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError as err:
+        raise InvalidInput("invalid_url") from err
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise InvalidInput("invalid_url")
+    if parts.username or parts.password or parts.query or parts.fragment:
+        raise InvalidInput("invalid_url")
+    host = parts.hostname
+    if ":" in host:
+        host = f"[{host}]"
+    netloc = host if port is None else f"{host}:{port}"
+    path = parts.path.rstrip("/")
+    if not re.fullmatch(r"(?:/[A-Za-z0-9._~-]+)*", path) or any(
+        segment in (".", "..") for segment in path.split("/")
+    ):
+        raise InvalidInput("invalid_url")
+    return f"{parts.scheme}://{netloc}{path}"
+
+
+def validate_library_id(value: Any) -> int:
+    """Library IDs are positive integers."""
+    if isinstance(value, bool):
+        raise InvalidInput("invalid_id")
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError) as err:
+        raise InvalidInput("invalid_id") from err
+    if number < 1 or number > 2**53 or str(number) != str(value).strip():
+        raise InvalidInput("invalid_id")
+    return number
+
+
+def validate_mbid(value: Any) -> str | None:
+    """MusicBrainz IDs are UUIDs. Empty values become None."""
+    if value is None or value == "":
+        return None
+    text = str(value).strip()
+    if not _MBID_RE.fullmatch(text):
+        raise InvalidInput("invalid_mbid")
+    return text.lower()
+
+
+def clean_text(value: Any, *, required: bool = False) -> str | None:
+    """Trim free text and cap its length."""
+    text = "" if value is None else str(value).strip()
+    if not text:
+        if required:
+            raise InvalidInput("missing_text")
+        return None
+    if len(text) > MAX_TEXT_LENGTH or any(ord(char) < 32 for char in text):
+        raise InvalidInput("invalid_text")
+    return text
+
+
+def validate_image_path(raw: Any) -> str:
+    """Return a safe, server-relative /api image path, or raise."""
+    if not isinstance(raw, str) or len(raw) > 500:
+        raise InvalidInput("invalid_image_path")
+    path, _, query = raw.partition("?")
+    if not _IMAGE_PATH_RE.fullmatch(path) or not _IMAGE_QUERY_RE.fullmatch(query):
+        raise InvalidInput("invalid_image_path")
+    if not path.startswith("/api/"):
+        path = "/api" + path
+    return f"{path}?{query}" if query else path
+
+
+def redact(text: Any, *secrets: str | None) -> str:
+    """Remove secrets from text meant for logs."""
+    out = str(text)
+    for secret in secrets:
+        if secret:
+            out = out.replace(secret, "**REDACTED**")
+    return re.sub(r"([?&](?:token|st|api_key)=)[^&\s\"']+", r"\1**REDACTED**", out)
+
+
+class AurralClient:
+    """Thin async client for one Aurral server and one account."""
+
+    def __init__(self, session: aiohttp.ClientSession, base_url: str, api_key: str) -> None:
+        self._session = session
+        self.base_url = normalize_base_url(base_url)
+        self._api_key = api_key
+
+    @property
+    def websocket_url(self) -> str:
+        return "ws" + self.base_url[4:] + "/ws"
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json: Any = None,
+        bearer: str | None = None,
+        use_key: bool = True,
+        ok: tuple[int, ...] = (200,),
+    ) -> Any:
+        headers = {"Accept": "application/json"}
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        elif use_key:
+            headers["X-Api-Key"] = self._api_key
+        try:
+            async with self._session.request(
+                method,
+                f"{self.base_url}{path}",
+                params=params,
+                json=json,
+                headers=headers,
+                timeout=REQUEST_TIMEOUT,
+                allow_redirects=False,
+            ) as resp:
+                try:
+                    body = await resp.json(content_type=None)
+                except (ValueError, aiohttp.ContentTypeError):
+                    body = None
+                if resp.status in ok:
+                    return body
+                message = ""
+                if isinstance(body, dict):
+                    message = str(body.get("message") or body.get("error") or "")[:200]
+                if resp.status == 401:
+                    raise AurralAuthError(message or "Unauthorized")
+                if resp.status == 403:
+                    raise AurralPermissionError(message or "Forbidden")
+                raise AurralApiError(resp.status, message or "Request failed")
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise AurralConnectionError(type(err).__name__) from err
+
+    async def bootstrap(self) -> dict[str, Any]:
+        """Read the public contract version and fail on an untested one."""
+        body = await self._request("GET", "/api/health/bootstrap", use_key=False)
+        api = body.get("api") if isinstance(body, dict) else None
+        version = api.get("version") if isinstance(api, dict) else None
+        if isinstance(version, bool) or version not in SUPPORTED_API_VERSIONS:
+            raise AurralVersionError(version)
+        return body
+
+    async def me(self) -> dict[str, Any]:
+        """Return the user the API key belongs to."""
+        body = await self._request("GET", "/api/auth/me")
+        user = body.get("user") if isinstance(body, dict) else None
+        if not isinstance(user, dict) or not isinstance(user.get("username"), str):
+            raise AurralApiError(200, "Unexpected identity response")
+        return user
+
+    async def login(self, username: str, password: str) -> str:
+        """Create a session for the live player channel and return its token."""
+        body = await self._request(
+            "POST",
+            "/api/auth/login",
+            json={"username": username, "password": password},
+            use_key=False,
+        )
+        token = body.get("token") if isinstance(body, dict) else None
+        if not isinstance(token, str) or not token:
+            raise AurralApiError(200, "Sign-in returned no session")
+        return token
+
+    async def logout(self, token: str) -> None:
+        await self._request("POST", "/api/auth/logout", bearer=token)
+
+    async def search(self, query: str, limit: int = 8) -> dict[str, Any]:
+        text = clean_text(query, required=True)
+        body = await self._request(
+            "GET", "/api/search/unified", params={"q": text, "limit": str(max(1, min(limit, 25)))}
+        )
+        return body if isinstance(body, dict) else {}
+
+    async def play_queue(self) -> dict[str, Any] | None:
+        body = await self._request("GET", "/api/play-queue")
+        queue = body.get("queue") if isinstance(body, dict) else None
+        return queue if isinstance(queue, dict) else None
+
+    async def active_downloads(self) -> int:
+        body = await self._request("GET", "/api/library/downloads/active")
+        tracks = body.get("tracks") if isinstance(body, dict) else None
+        return len(tracks) if isinstance(tracks, list) else 0
+
+    async def library_albums(self, page: int = 1, page_size: int = 100) -> dict[str, Any]:
+        body = await self._request(
+            "GET",
+            "/api/library",
+            params={
+                "kind": "albums",
+                "pageSize": str(max(1, min(page_size, 100))),
+                "page": str(max(1, page)),
+                "compact": "true",
+            },
+        )
+        return body if isinstance(body, dict) else {}
+
+    async def album(self, album_id: Any) -> dict[str, Any]:
+        number = validate_library_id(album_id)
+        body = await self._request("GET", f"/api/library/albums/{number}")
+        return body if isinstance(body, dict) else {}
+
+    async def album_tracks(self, album_id: Any) -> list[dict[str, Any]]:
+        number = validate_library_id(album_id)
+        body = await self._request("GET", "/api/library/tracks", params={"albumId": str(number)})
+        return [item for item in body if isinstance(item, dict)] if isinstance(body, list) else []
+
+    async def request_track(
+        self,
+        *,
+        artist: Any,
+        title: Any,
+        album: Any = None,
+        artist_mbid: Any = None,
+        album_mbid: Any = None,
+        track_mbid: Any = None,
+    ) -> dict[str, Any]:
+        """Ask Aurral to add one track to the library. This changes the library."""
+        payload: dict[str, Any] = {
+            "artistName": clean_text(artist, required=True),
+            "trackName": clean_text(title, required=True),
+        }
+        optional = {
+            "albumName": clean_text(album),
+            "artistMbid": validate_mbid(artist_mbid),
+            "albumMbid": validate_mbid(album_mbid),
+            "trackMbid": validate_mbid(track_mbid),
+        }
+        payload.update({key: value for key, value in optional.items() if value})
+        body = await self._request(
+            "POST", "/api/library/downloads/track", json=payload, ok=(200, 201, 202)
+        )
+        return body if isinstance(body, dict) else {}
+
+    async def fetch_image(self, path: str) -> tuple[bytes, str]:
+        """Fetch artwork from an allowed Aurral image path."""
+        safe = validate_image_path(path)
+        url = f"{self.base_url}{quote(safe, safe='/?=&._-')}"
+        try:
+            async with self._session.get(
+                url,
+                headers={"X-Api-Key": self._api_key},
+                timeout=REQUEST_TIMEOUT,
+                allow_redirects=False,
+            ) as resp:
+                if resp.status == 401:
+                    raise AurralAuthError("Unauthorized")
+                if resp.status != 200:
+                    raise AurralApiError(resp.status, "Image not available")
+                content_type = (resp.content_type or "").lower()
+                if not content_type.startswith("image/"):
+                    raise AurralApiError(resp.status, "Not an image")
+                data = bytearray()
+                async for chunk in resp.content.iter_chunked(65536):
+                    data.extend(chunk)
+                    if len(data) > MAX_IMAGE_BYTES:
+                        raise AurralApiError(resp.status, "Image too large")
+                return bytes(data), content_type
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            raise AurralConnectionError(type(err).__name__) from err

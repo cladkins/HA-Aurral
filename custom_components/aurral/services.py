@@ -1,0 +1,216 @@
+"""Aurral actions: search, add a track, play a track or album."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+
+from .api import (
+    AurralError,
+    AurralPermissionError,
+    InvalidInput,
+    validate_image_path,
+    validate_library_id,
+    validate_mbid,
+)
+from .const import (
+    DOMAIN,
+    SERVICE_ADD_TRACK,
+    SERVICE_PLAY_ALBUM,
+    SERVICE_PLAY_TRACK,
+    SERVICE_SEARCH,
+)
+from .coordinator import AurralConfigEntry, AurralData
+from .playback import album_media_id, async_play, track_media_id
+
+ATTR_ENTRY = "config_entry_id"
+_TEXT = vol.All(cv.string, vol.Length(min=1, max=300))
+_ID = vol.All(vol.Coerce(int), vol.Range(min=1))
+_ENTRY = {vol.Optional(ATTR_ENTRY): cv.string}
+
+SEARCH_SCHEMA = vol.Schema(
+    {**_ENTRY, vol.Required("query"): _TEXT, vol.Optional("limit", default=8): vol.All(vol.Coerce(int), vol.Range(min=1, max=25))}
+)
+ADD_TRACK_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Required("artist"): _TEXT,
+        vol.Required("title"): _TEXT,
+        vol.Optional("album"): _TEXT,
+        vol.Optional("artist_mbid"): cv.string,
+        vol.Optional("album_mbid"): cv.string,
+        vol.Optional("track_mbid"): cv.string,
+    }
+)
+_ENQUEUE = vol.Optional("enqueue", default="replace")
+_ENQUEUE_VALUES = vol.In(["replace", "play", "next", "add"])
+PLAY_TRACK_SCHEMA = vol.Schema(
+    {**_ENTRY, vol.Required("library_album_id"): _ID, vol.Required("library_track_id"): _ID, _ENQUEUE: _ENQUEUE_VALUES}
+)
+PLAY_ALBUM_SCHEMA = vol.Schema(
+    {**_ENTRY, vol.Required("library_album_id"): _ID, vol.Optional("shuffle", default=False): cv.boolean, _ENQUEUE: _ENQUEUE_VALUES}
+)
+
+
+def _entry_data(hass: HomeAssistant, call: ServiceCall) -> tuple[AurralConfigEntry, AurralData]:
+    entry_id = call.data.get(ATTR_ENTRY)
+    loaded = [
+        entry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.state is ConfigEntryState.LOADED
+    ]
+    if entry_id is not None:
+        loaded = [entry for entry in loaded if entry.entry_id == entry_id]
+    if len(loaded) != 1:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN,
+            translation_key="entry_not_found" if not loaded else "entry_ambiguous",
+        )
+    return loaded[0], loaded[0].runtime_data
+
+
+def _opt_id(value: Any) -> int | None:
+    try:
+        return validate_library_id(value)
+    except InvalidInput:
+        return None
+
+
+def _opt_mbid(value: Any) -> str | None:
+    try:
+        return validate_mbid(value)
+    except InvalidInput:
+        return None
+
+
+def _str(value: Any) -> str | None:
+    return value[:300] if isinstance(value, str) and value else None
+
+
+def _image(value: Any) -> dict[str, str]:
+    """Split artwork into a public https URL or a proxied Aurral path."""
+    if not isinstance(value, str) or not value:
+        return {}
+    if value.startswith("https://") and len(value) <= 1000:
+        return {"image_url": value}
+    try:
+        return {"image_path": validate_image_path(value)}
+    except InvalidInput:
+        return {}
+
+
+def shape_search(raw: dict[str, Any], limit: int) -> dict[str, Any]:
+    """Reduce Aurral search results to validated fields the card uses."""
+
+    def items(key: str) -> list[dict[str, Any]]:
+        value = raw.get(key)
+        return [item for item in value if isinstance(item, dict)][:limit] if isinstance(value, list) else []
+
+    tracks = []
+    for item in items("tracks"):
+        album_id, track_id = _opt_id(item.get("libraryAlbumId")), _opt_id(item.get("libraryTrackId"))
+        playable = bool(item.get("inLibrary")) and album_id is not None and track_id is not None
+        tracks.append(
+            {
+                "title": _str(item.get("title")),
+                "artist": _str(item.get("artistName")),
+                "album": _str(item.get("albumTitle")),
+                "in_library": playable,
+                "library_album_id": album_id if playable else None,
+                "library_track_id": track_id if playable else None,
+                "media_content_id": track_media_id(album_id, track_id) if playable else None,
+                "track_mbid": _opt_mbid(item.get("trackMbid")),
+                "album_mbid": _opt_mbid(item.get("albumMbid")),
+                "artist_mbid": _opt_mbid(item.get("artistMbid")),
+                "duration": item["durationMs"] / 1000 if isinstance(item.get("durationMs"), (int, float)) and not isinstance(item.get("durationMs"), bool) else None,
+                **_image(item.get("coverUrl")),
+            }
+        )
+    albums = []
+    for item in items("albums"):
+        album_id = _opt_id(item.get("libraryId"))
+        playable = bool(item.get("inLibrary")) and album_id is not None
+        albums.append(
+            {
+                "title": _str(item.get("title")),
+                "artist": _str(item.get("artistName")),
+                "in_library": playable,
+                "library_album_id": album_id if playable else None,
+                "media_content_id": album_media_id(album_id) if playable else None,
+                "album_mbid": _opt_mbid(item.get("id")),
+                "artist_mbid": _opt_mbid(item.get("artistMbid")),
+                **_image(item.get("coverUrl")),
+            }
+        )
+    artists = [
+        {
+            "name": _str(item.get("name")),
+            "artist_mbid": _opt_mbid(item.get("id")),
+            "in_library": bool(item.get("inLibrary")),
+            **_image(item.get("image")),
+        }
+        for item in items("artists")
+    ]
+    return {
+        "tracks": [t for t in tracks if t["title"]],
+        "albums": [a for a in albums if a["title"]],
+        "artists": [a for a in artists if a["name"]],
+    }
+
+
+@callback
+def async_register_services(hass: HomeAssistant) -> None:
+    """Register the integration's actions once."""
+
+    async def search(call: ServiceCall) -> ServiceResponse:
+        entry, data = _entry_data(hass, call)
+        try:
+            raw = await data.client.search(call.data["query"], call.data["limit"])
+        except InvalidInput as err:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_input") from err
+        except AurralError as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="request_failed") from err
+        return {"config_entry_id": entry.entry_id, **shape_search(raw, call.data["limit"])}
+
+    async def add_track(call: ServiceCall) -> ServiceResponse:
+        _, data = _entry_data(hass, call)
+        try:
+            result = await data.client.request_track(
+                artist=call.data["artist"],
+                title=call.data["title"],
+                album=call.data.get("album"),
+                artist_mbid=call.data.get("artist_mbid"),
+                album_mbid=call.data.get("album_mbid"),
+                track_mbid=call.data.get("track_mbid"),
+            )
+        except InvalidInput as err:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_input") from err
+        except AurralPermissionError as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="not_permitted") from err
+        except AurralError as err:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="request_failed") from err
+        hass.async_create_task(data.coordinator.async_request_refresh())
+        return {
+            "queued": result.get("queued") is True,
+            "already_owned": result.get("alreadyOwned") is True,
+            "already_queued": result.get("alreadyQueued") is True,
+        }
+
+    async def play_track(call: ServiceCall) -> None:
+        _, data = _entry_data(hass, call)
+        await async_play(data, call.data["library_album_id"], call.data["library_track_id"], enqueue=call.data["enqueue"])
+
+    async def play_album(call: ServiceCall) -> None:
+        _, data = _entry_data(hass, call)
+        await async_play(data, call.data["library_album_id"], enqueue=call.data["enqueue"], shuffle=call.data["shuffle"])
+
+    hass.services.async_register(DOMAIN, SERVICE_SEARCH, search, SEARCH_SCHEMA, SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, SERVICE_ADD_TRACK, add_track, ADD_TRACK_SCHEMA, SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, SERVICE_PLAY_TRACK, play_track, PLAY_TRACK_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_PLAY_ALBUM, play_album, PLAY_ALBUM_SCHEMA)

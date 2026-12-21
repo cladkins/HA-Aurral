@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "sensor": {
+      "active_downloads": { "default": "mdi:download" },
+      "queue_length": { "default": "mdi:playlist-music" }
+    }
+  },
+  "services": {
+    "search": { "service": "mdi:magnify" },
+    "add_track": { "service": "mdi:music-note-plus" },
+    "play_track": { "service": "mdi:play" },
+    "play_album": { "service": "mdi:album" }
+  }
+}

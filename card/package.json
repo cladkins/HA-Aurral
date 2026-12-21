@@ -1,0 +1,20 @@
+{
+  "name": "aurral-card",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Home Assistant dashboard card for Aurral",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "esbuild src/aurral-card.ts --bundle --format=esm --target=es2021 --minify --outfile=../custom_components/aurral/frontend/aurral-card.js",
+    "check": "npm run typecheck && npm run build"
+  },
+  "dependencies": {
+    "lit": "3.3.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}

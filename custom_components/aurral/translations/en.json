@@ -1,0 +1,132 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Aurral",
+        "description": "Use the personal API key of the Aurral account this integration acts as. Find it in Aurral under Settings, Profile, Security and access.",
+        "data": {
+          "url": "Aurral address",
+          "api_key": "API key",
+          "password": "Account password"
+        },
+        "data_description": {
+          "url": "The address you open Aurral at, with the port.",
+          "api_key": "A personal key. The admin key is not supported.",
+          "password": "Optional. Needed to see and control live playback, because Aurral's live channel does not accept API keys. Leave empty for search, library and sensors only."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to Aurral again",
+        "description": "Aurral refused the saved credentials for {username}.",
+        "data": {
+          "api_key": "API key",
+          "password": "Account password"
+        },
+        "data_description": {
+          "password": "Optional. Leave empty to turn live playback control off."
+        }
+      },
+      "reconfigure": {
+        "title": "Change Aurral server or account",
+        "data": {
+          "url": "Aurral address",
+          "api_key": "API key",
+          "password": "Account password"
+        },
+        "data_description": {
+          "password": "Optional. Leave empty to turn live playback control off."
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "Enter an address starting with http or https, without a username, query or fragment.",
+      "cannot_connect": "Aurral did not answer at this address.",
+      "unsupported_version": "This Aurral server reports an API version this integration has not been tested with. Version 2 is supported.",
+      "invalid_auth": "Aurral refused this API key.",
+      "admin_key": "This is the admin API key. Use the personal API key of an account.",
+      "invalid_password": "Aurral refused this password for the account the API key belongs to.",
+      "wrong_account": "This API key belongs to a different account."
+    },
+    "abort": {
+      "already_configured": "This Aurral account is already set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "active_downloads": { "name": "Active downloads" },
+      "queue_length": { "name": "Queue length" }
+    }
+  },
+  "selector": {
+    "enqueue": {
+      "options": {
+        "replace": "Replace the queue",
+        "play": "Play now",
+        "next": "Play next",
+        "add": "Add to the end"
+      }
+    }
+  },
+  "services": {
+    "search": {
+      "name": "Search",
+      "description": "Searches Aurral for tracks, albums and artists.",
+      "fields": {
+        "config_entry_id": { "name": "Aurral account", "description": "Needed only with more than one Aurral account." },
+        "query": { "name": "Query", "description": "Text to search for." },
+        "limit": { "name": "Limit", "description": "Most results per kind." }
+      }
+    },
+    "add_track": {
+      "name": "Add track to library",
+      "description": "Asks Aurral to download a track and add it to the library.",
+      "fields": {
+        "config_entry_id": { "name": "Aurral account", "description": "Needed only with more than one Aurral account." },
+        "artist": { "name": "Artist", "description": "Artist name." },
+        "title": { "name": "Title", "description": "Track title." },
+        "album": { "name": "Album", "description": "Album title." },
+        "artist_mbid": { "name": "Artist MusicBrainz ID", "description": "From a search result." },
+        "album_mbid": { "name": "Album MusicBrainz ID", "description": "From a search result." },
+        "track_mbid": { "name": "Track MusicBrainz ID", "description": "From a search result." }
+      }
+    },
+    "play_track": {
+      "name": "Play track",
+      "description": "Plays a library track on the Aurral player being followed.",
+      "fields": {
+        "config_entry_id": { "name": "Aurral account", "description": "Needed only with more than one Aurral account." },
+        "library_album_id": { "name": "Library album ID", "description": "From a search result." },
+        "library_track_id": { "name": "Library track ID", "description": "From a search result." },
+        "enqueue": { "name": "Queue behavior", "description": "What to do with the current queue." }
+      }
+    },
+    "play_album": {
+      "name": "Play album",
+      "description": "Plays a library album on the Aurral player being followed.",
+      "fields": {
+        "config_entry_id": { "name": "Aurral account", "description": "Needed only with more than one Aurral account." },
+        "library_album_id": { "name": "Library album ID", "description": "From a search result." },
+        "shuffle": { "name": "Shuffle", "description": "Start in shuffled order." },
+        "enqueue": { "name": "Queue behavior", "description": "What to do with the current queue." }
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_url": { "message": "The saved Aurral address is not valid." },
+    "unsupported_version": { "message": "Aurral reports API version {found}. This integration is tested with version {supported} only." },
+    "invalid_auth": { "message": "Aurral refused the saved API key." },
+    "cannot_connect": { "message": "Aurral did not answer." },
+    "entry_not_found": { "message": "No loaded Aurral account matches." },
+    "entry_ambiguous": { "message": "More than one Aurral account is set up. Pass config_entry_id." },
+    "invalid_input": { "message": "A value is not valid." },
+    "invalid_media_id": { "message": "This is not an Aurral media ID." },
+    "request_failed": { "message": "The request to Aurral failed." },
+    "not_permitted": { "message": "The Aurral account lacks permission for this." },
+    "live_control_off": { "message": "Live playback control is off. Add the account password to the Aurral integration." },
+    "not_connected": { "message": "The live connection to Aurral is down." },
+    "no_player": { "message": "No Aurral player is open for this account. Open Aurral in a browser or app." },
+    "timeout": { "message": "The Aurral player did not answer in time." },
+    "command_refused": { "message": "The Aurral player refused the command." },
+    "nothing_playable": { "message": "Nothing playable was found in the library for this request." }
+  }
+}

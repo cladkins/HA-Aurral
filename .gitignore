@@ -10,3 +10,8 @@ node_modules/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Python test and tool caches
+.pytest_cache/
+.venv/
+tests/testing_config/
