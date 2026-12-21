@@ -85,6 +85,8 @@ export interface AurralCardConfig {
   show_library?: boolean;
   show_playlists?: boolean;
   show_radio?: boolean;
+  /** Card height in pixels outside a Sections dashboard, where the Layout tab sets the size. */
+  height?: number;
   library_sort?: "default" | "played" | "plays" | "released" | "random";
 }
 
@@ -193,6 +195,15 @@ const icon = (path: string): TemplateResult =>
   html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d=${path}></path></svg>`;
 
 const EDITOR_TYPE = "aurral-card-editor";
+// The card keeps one size while its views change. These are pixels.
+const DEFAULT_HEIGHT = 640;
+const MIN_HEIGHT = 380;
+const MAX_HEIGHT = 2000;
+/** The card height a config asks for, kept within sane bounds. */
+const cardHeight = (config: Partial<AurralCardConfig> | undefined): number => {
+  const value = Number(config?.height);
+  return Number.isFinite(value) && value > 0 ? Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.round(value))) : DEFAULT_HEIGHT;
+};
 const EDITOR_DEFAULTS = {
   show_search: true,
   show_volume: true,
@@ -215,6 +226,7 @@ const EDITOR_LABELS: Record<string, string> = {
   show_library: "Show the Library button",
   show_playlists: "Show the Playlists button",
   show_radio: "Show the Start radio buttons",
+  height: "Card height (optional)",
   library_sort: "Library album order",
 };
 
@@ -263,6 +275,7 @@ export const editorSchema = (offered: string[], config: Partial<AurralCardConfig
     { name: "show_library", selector: { boolean: {} } },
     { name: "show_playlists", selector: { boolean: {} } },
     { name: "show_radio", selector: { boolean: {} } },
+    { name: "height", selector: { number: { min: MIN_HEIGHT, max: MAX_HEIGHT, step: 10, mode: "box", unit_of_measurement: "px" } } },
     {
       name: "library_sort",
       selector: {
@@ -322,6 +335,7 @@ export class AurralCardEditor extends LitElement {
     if (!Array.isArray(config.devices) || !config.devices.length) delete config.devices;
     if (typeof config.default_device !== "string" || !config.default_device.trim()) delete config.default_device;
     if (!config.title) delete config.title;
+    if (config.height === undefined || config.height === null || config.height === "") delete config.height;
     this._config = config as unknown as AurralCardConfig;
     this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
   }
@@ -338,6 +352,7 @@ export class AurralCardEditor extends LitElement {
     const helpers: Record<string, string> = {
       devices: `Tick the devices this card shows as chips. Leave all unticked to show every device.${help}`,
       default_device: `Music started from this card goes to this device. Pick "No default" to keep the device in use.${help}`,
+      height: `The card keeps this height in every view. Leave empty for ${DEFAULT_HEIGHT} px. On a Sections dashboard this is ignored. Set the size on the Layout tab there.`,
     };
     return html`<ha-form
       .hass=${this.hass}
@@ -353,6 +368,8 @@ export class AurralCardEditor extends LitElement {
 @customElement(CARD_TYPE)
 export class AurralCard extends LitElement {
   @property({ attribute: false }) hass?: Hass;
+  /** Set by Home Assistant: "grid" in a Sections dashboard, "panel" in a panel view. */
+  @property({ attribute: false }) layout?: string;
   @state() private _config?: AurralCardConfig;
   @state() private _now = Date.now();
   @state() private _query = "";
@@ -372,6 +389,9 @@ export class AurralCard extends LitElement {
   @state() private _playlists?: PlaylistRow[];
   @state() private _playlistsLoading = false;
   private _timer?: number;
+  private _resize?: ResizeObserver;
+  /** The device the user last picked on this card, which overrides the card's default. */
+  private _pickedDevice?: string;
   private _searchSeq = 0;
 
   static getConfigElement(): HTMLElement {
@@ -398,16 +418,30 @@ export class AurralCard extends LitElement {
     if (this._view !== "home" && !this._tabs().some((tab) => tab.view === this._view)) this._view = "home";
   }
 
+  /** Masonry view counts height in units of about 50 pixels. */
   getCardSize(): number {
-    return this._config?.show_search ? 6 : 3;
+    return Math.ceil(cardHeight(this._config) / 50);
   }
 
+  /** Sections view: a fixed block of rows, which the editor's Layout tab resizes. A row is 56 px plus an 8 px gap. */
   getGridOptions() {
-    return { columns: 12, min_columns: 6, rows: "auto" };
+    return { columns: 12, min_columns: 6, rows: 10, min_rows: 6 };
+  }
+
+  protected override willUpdate(): void {
+    // Sections gives the card a fixed cell to fill. Other views get the configured height.
+    this.style.height = this.layout === "grid" ? "100%" : `${cardHeight(this._config)}px`;
   }
 
   override connectedCallback(): void {
     super.connectedCallback();
+    // A short card drops the volume bar, then the cover, so the controls stay in view.
+    this._resize = new ResizeObserver((entries) => {
+      const height = entries[0]?.contentRect.height ?? 0;
+      this.toggleAttribute("short", height > 0 && height < 560);
+      this.toggleAttribute("tiny", height > 0 && height < 480);
+    });
+    this._resize.observe(this);
     this._timer = window.setInterval(() => {
       if (this._stateObj?.state === "playing") this._now = Date.now();
     }, 1000);
@@ -416,6 +450,7 @@ export class AurralCard extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.clearInterval(this._timer);
+    this._resize?.disconnect();
     Object.values(this._images).forEach((url) => URL.revokeObjectURL(url));
     this._images = {};
   }
@@ -635,6 +670,12 @@ export class AurralCard extends LitElement {
     const stateObj = this._stateObj;
     const name = this._defaultDevice;
     if (!stateObj || !name || stateObj.attributes.source === name) return;
+    // A device picked on this card wins over the default, for as long as the player
+    // stays on it. Once the player moves elsewhere, the default applies again.
+    if (this._pickedDevice !== undefined) {
+      if (stateObj.attributes.source === this._pickedDevice) return;
+      this._pickedDevice = undefined;
+    }
     const busy = stateObj.state === "playing" || stateObj.state === "paused" || stateObj.state === "buffering";
     if (busy && !replacing) return;
     if (!this._supports(FEATURE.SELECT_SOURCE)) return;
@@ -654,6 +695,7 @@ export class AurralCard extends LitElement {
   }
 
   private async _selectDevice(name: string): Promise<void> {
+    this._pickedDevice = name;
     await this._player("select_source", { source: name });
   }
 
@@ -1067,9 +1109,11 @@ export class AurralCard extends LitElement {
     const volume = Number(attrs.volume_level);
     const idleText = typeof attrs.source === "string" ? "Nothing playing" : "Pick a playback device";
     return html`${this._renderDevices(stateObj)}
-      ${picture
-        ? html`<img class="cover" src=${picture} alt="" />`
-        : html`<div class="cover placeholder">${icon(ICON.note)}</div>`}
+      <div class="cover-box">
+        ${picture
+          ? html`<img class="cover" src=${picture} alt="" />`
+          : html`<div class="cover placeholder">${icon(ICON.note)}</div>`}
+      </div>
       <div class="titles">
         <div class="track">${title || idleText}</div>
         <div class="sub">${title ? sub : ""}</div>
@@ -1242,17 +1286,50 @@ export class AurralCard extends LitElement {
 
   static override styles = css`
     :host {
+      display: block;
+      box-sizing: border-box;
       --aurral-touch: 56px;
       --aurral-soft: var(--secondary-background-color, rgba(127, 127, 127, 0.15));
     }
+    /* The card is one fixed box. The header, the stale bar, and the footer keep their
+       height. The content takes what is left and scrolls inside itself when needed. */
     ha-card {
       overflow: hidden;
+      height: 100%;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
     }
     .content {
       padding: 16px 16px 12px;
       display: flex;
       flex-direction: column;
       gap: 14px;
+      flex: 1 1 0;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .content > * {
+      flex: none;
+    }
+    .content > .cover-box {
+      /* The cover gives up height first, so the controls always fit. */
+      flex: 1 1 0;
+      min-height: 72px;
+      display: flex;
+      justify-content: center;
+    }
+    .content > .pane {
+      flex: 1 1 0;
+    }
+    .stale,
+    .footer {
+      flex: none;
+    }
+    :host([short]) .volume,
+    :host([tiny]) .cover-box {
+      display: none;
     }
     svg {
       width: 28px;
@@ -1357,7 +1434,8 @@ export class AurralCard extends LitElement {
 
     /* Now playing */
     .cover {
-      width: 100%;
+      height: 100%;
+      max-width: 100%;
       aspect-ratio: 1;
       border-radius: 14px;
       object-fit: cover;
@@ -1539,8 +1617,7 @@ export class AurralCard extends LitElement {
       display: flex;
       flex-direction: column;
       gap: 12px;
-      min-height: 280px;
-      max-height: min(62vh, 640px);
+      min-height: 0;
       overflow-y: auto;
       overscroll-behavior: contain;
     }

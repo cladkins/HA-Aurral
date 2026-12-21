@@ -202,6 +202,12 @@ The visual editor picks the Aurral media player, sets the library album order, a
 
 **Radio.** Start radio builds a station from a song, an album, or an artist. Aurral picks the songs, from your Library only. A song station opens with the song itself. On a Home Assistant speaker the station asks Aurral for more songs when three or fewer are left, and ends when your Library has nothing new to offer. On an Aurral player the station is one batch of 50 songs. An artist outside your Library works when Aurral has a metadata source for similar artists. The `aurral.play_radio` action does the same from automations.
 
+**Card size.** The card keeps one size while you move between Now playing, Search, Library, Playlists, and Queue. Long lists scroll inside the card.
+
+- On a Sections dashboard, open the card editor and use the **Layout** tab. The card starts at 12 columns by 10 rows, and you drag it to any size from 6 rows up.
+- On Masonry and other views, set "Card height" in the card editor, or `height: 700` in YAML. The value is in pixels, from 380 to 2000. Empty means 640.
+- A short card hides the volume bar first, then the cover art, so the controls stay in view.
+
 **Devices to show, per card.** In the visual editor, tick devices under "Devices to show". The list holds the devices the chosen Aurral player offers. In YAML:
 
 ```yaml
@@ -217,6 +223,7 @@ The card then shows chips for those devices only. Leave the list empty to show e
 - The card switches to its default device when it starts new music: Play on an album, song, or playlist, or the Play button while nothing is on.
 - Music that is playing or paused on another device stays there when you press Play or add a song to the queue.
 - Starting a new album, song, or playlist from the card moves the music to the card's default device. The player holds one queue, so the other device stops.
+- A device chip you tap on the card wins over the default. The card keeps your pick for as long as the player stays on that device. When the player moves to another device from somewhere else, or the page reloads, the default applies again.
 - The default chip shows a "default" tag. A name that matches no device does nothing.
 
 The layout takes its cues from the Mediocre Media Player Cards project by Anton T. Adamsen. No code from that project is used.
