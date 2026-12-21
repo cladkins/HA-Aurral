@@ -187,7 +187,7 @@ The card opens on **Now playing**:
 
 **Function buttons** along the bottom switch what the card shows:
 
-- **Search.** Songs and albums in the library get Play and Add to queue. Other songs and albums get Add to library, which asks Aurral to download them. An album needs MusicBrainz IDs in the search result to be added, so a few albums show no button.
+- **Search.** Finds songs, albums, and playlists. Playlists match by name or by owner and get Play and Shuffle. Songs and albums in the library get Play and Add to queue. Other songs and albums get Add to library, which asks Aurral to download them. An album needs MusicBrainz IDs in the search result to be added, so a few albums show no button.
 - **Library.** Albums by cover. Tap a cover to play the album.
 - **Playlists.** Play or shuffle a playlist.
 - **Queue.** What plays next. Tap a song's play button to jump to it, or the cross to remove it. With no device chosen, it shows Aurral's saved queue, read-only. Long queues show 100 songs around the current one.
@@ -197,6 +197,14 @@ Away from Now playing, a small strip at the top keeps the current song and a pla
 The visual editor picks the Aurral media player, sets the library album order, and hides any of the device chips, the volume bar, or the Search, Library, Playlists, and Queue buttons.
 
 The layout takes its cues from the Mediocre Media Player Cards project by Anton T. Adamsen. No code from that project is used.
+
+### If the card looks out of date
+
+Browsers and wall tablet apps keep copies of dashboard files. After an update, the card can keep showing its old layout.
+
+- From version 0.6.1 on, the card checks itself. When the integration is newer than the card the browser is running, the card shows a yellow bar with a **Reload** button. Tap it.
+- For a card older than 0.6.1, clear the copy by hand once. In a browser, hard-refresh with Ctrl+Shift+R, or Cmd+Shift+R on a Mac. In the Home Assistant app, open Settings, Companion app, Debugging, and reset the frontend cache.
+- To see which version a browser is running, open its developer console. The card prints `AURRAL-CARD` and its version when it loads.
 
 ### Known limits
 

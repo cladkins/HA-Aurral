@@ -243,7 +243,17 @@ def async_register_services(hass: HomeAssistant) -> None:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_input") from err
         except AurralError as err:
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="request_failed") from err
-        return {"config_entry_id": entry.entry_id, **shape_search(raw, call.data["limit"])}
+        # Aurral's search does not cover other users' playlists, so match the
+        # playlists this entry may play by name and owner here.
+        try:
+            playlists = playlist_ops.search(await playlist_ops.async_list(data), call.data["query"], call.data["limit"])
+        except HomeAssistantError:
+            playlists = []
+        return {
+            "config_entry_id": entry.entry_id,
+            **shape_search(raw, call.data["limit"]),
+            "playlists": playlists,
+        }
 
     async def add_track(call: ServiceCall) -> ServiceResponse:
         _, data = _entry_data(hass, call)

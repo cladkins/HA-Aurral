@@ -29,6 +29,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .api import AurralError, InvalidInput, validate_image_path, validate_library_id
@@ -88,20 +89,28 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
         self._attr_device_info = device_info(entry)
         # The dashboard card uses this to address the right Aurral account.
         self._entry_id = entry.entry_id
+        self._version: str | None = None
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        integration = await async_get_integration(self.hass, DOMAIN)
+        self._version = str(integration.version) if integration.version else None
+        await self._track_speakers()
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Details the dashboard card uses."""
         return {
             "config_entry_id": self._entry_id,
+            # The card compares this with its own version to spot a stale browser copy.
+            "integration_version": self._version,
             "live_control": self._data.player is not None,
             "speakers_configured": bool(self._data.speaker_entities),
             # Changes whenever the queue changes, so the card knows to reload it.
             "queue_signature": queue_signature(self._data),
         }
 
-    async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
+    async def _track_speakers(self) -> None:
         if self._data.speaker_entities:
             # Speakers can load after this entity, be renamed, or change volume.
 

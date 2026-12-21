@@ -1,6 +1,10 @@
 import { LitElement, html, css, nothing, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
+declare const __CARD_VERSION__: string;
+/** The integration version this card file was built for. */
+export const CARD_VERSION = __CARD_VERSION__;
+
 const CARD_TYPE = "aurral-card";
 
 type View = "home" | "search" | "library" | "playlists" | "queue";
@@ -35,6 +39,8 @@ const ICON = {
   album:
     "M12,11A1,1 0 0,0 11,12A1,1 0 0,0 12,13A1,1 0 0,0 13,12A1,1 0 0,0 12,11M12,16.5C9.5,16.5 7.5,14.5 7.5,12C7.5,9.5 9.5,7.5 12,7.5C14.5,7.5 16.5,9.5 16.5,12C16.5,14.5 14.5,16.5 12,16.5M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z",
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
+  refresh:
+    "M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z",
   playlistPlay: "M19,9H2V11H19V9M19,5H2V7H19V5M2,15H15V13H2V15M17,13V19L22,16L17,13Z",
   queueList:
     "M15,6H3V8H15V6M15,10H3V12H15V10M3,16H11V14H3V16M17,6V14.18C16.69,14.07 16.35,14 16,14A3,3 0 0,0 13,17A3,3 0 0,0 16,20A3,3 0 0,0 19,17V8H22V6H17Z",
@@ -144,6 +150,7 @@ interface AlbumResult {
 interface SearchResponse {
   tracks: TrackResult[];
   albums: AlbumResult[];
+  playlists?: PlaylistRow[];
 }
 
 type RowStatus = "busy" | "done" | "error";
@@ -348,6 +355,25 @@ export class AurralCard extends LitElement {
     </div>`;
   }
 
+  /** True when the integration is newer than this copy of the card. */
+  private get _stale(): boolean {
+    const version = this._stateObj?.attributes.integration_version;
+    return typeof version === "string" && version !== "" && version !== CARD_VERSION;
+  }
+
+  /** Drop the browser's cached copies of the dashboard, then load it again. */
+  private async _reload(): Promise<void> {
+    try {
+      if ("caches" in window) {
+        const names = await caches.keys();
+        await Promise.all(names.map((name) => caches.delete(name)));
+      }
+    } catch {
+      // Clearing is best effort. Reloading still helps.
+    }
+    window.location.reload();
+  }
+
   private _setView(view: View): void {
     this._view = view;
     this._error = "";
@@ -470,7 +496,9 @@ export class AurralCard extends LitElement {
       if (seq !== this._searchSeq) return;
       this._results = result.response;
       this._status = {};
-      [...result.response.tracks, ...result.response.albums].forEach((item) => void this._loadImage(item.image_path));
+      [...result.response.tracks, ...result.response.albums, ...(result.response.playlists ?? [])].forEach(
+        (item) => void this._loadImage(item.image_path),
+      );
     } catch (err) {
       if (seq === this._searchSeq) this._error = this._message(err);
     } finally {
@@ -623,6 +651,30 @@ export class AurralCard extends LitElement {
     }
   }
 
+  private _playlistRow(row: PlaylistRow, prefix: string, canPlay: boolean): TemplateResult {
+    const key = `${prefix}${row.playlist_id}`;
+    const songs = row.track_count === null ? "" : `${row.track_count} ${row.track_count === 1 ? "song" : "songs"}`;
+    return html`<li>
+      ${this._art(row)}
+      <div class="text">
+        <div class="primary-text">${row.name}</div>
+        <div class="secondary-text">${["Playlist", row.owner, songs].filter(Boolean).join(" · ")}</div>
+      </div>
+      ${canPlay
+        ? html`${this._button(`${key}s`, `Shuffle ${row.name}`, ICON.shuffle, () =>
+              this._act(`${key}s`, "play_playlist", { playlist_id: row.playlist_id, shuffle: true }),
+            )}
+            ${this._button(
+              key,
+              `Play ${row.name}`,
+              ICON.play,
+              () => this._act(key, "play_playlist", { playlist_id: row.playlist_id }),
+              true,
+            )}`
+        : nothing}
+    </li>`;
+  }
+
   private _renderPlaylists(): TemplateResult | typeof nothing {
     if (!this._config?.show_playlists) return nothing;
     const canPlay = this._supports(FEATURE.PLAY_MEDIA);
@@ -633,30 +685,7 @@ export class AurralCard extends LitElement {
           : rows && rows.length
             ? html`${!canPlay ? html`<div class="empty">Pick a playback device to play a playlist</div>` : nothing}
                 <ul class="results">
-                  ${rows.map((row) => {
-                    const key = `p${row.playlist_id}`;
-                    const songs =
-                      row.track_count === null ? "" : `${row.track_count} ${row.track_count === 1 ? "song" : "songs"}`;
-                    return html`<li>
-                      ${this._art(row)}
-                      <div class="text">
-                        <div class="primary-text">${row.name}</div>
-                        <div class="secondary-text">${[row.owner, songs].filter(Boolean).join(" · ")}</div>
-                      </div>
-                      ${canPlay
-                        ? html`${this._button(`${key}s`, `Shuffle ${row.name}`, ICON.shuffle, () =>
-                              this._act(`${key}s`, "play_playlist", { playlist_id: row.playlist_id, shuffle: true }),
-                            )}
-                            ${this._button(
-                              key,
-                              `Play ${row.name}`,
-                              ICON.play,
-                              () => this._act(key, "play_playlist", { playlist_id: row.playlist_id }),
-                              true,
-                            )}`
-                        : nothing}
-                    </li>`;
-                  })}
+                  ${rows.map((row) => this._playlistRow(row, "p", canPlay))}
                 </ul>`
             : html`<div class="empty">No playlists yet. Add usernames in the Aurral integration options.</div>`
         : nothing}`;
@@ -746,8 +775,10 @@ export class AurralCard extends LitElement {
     const albums = this._results.albums.filter((a) =>
       a.in_library ? canPlay : Boolean(a.album_mbid && a.artist_mbid && a.artist),
     );
-    if (!tracks.length && !albums.length) return html`<div class="empty">No results</div>`;
+    const playlists = this._results.playlists ?? [];
+    if (!tracks.length && !albums.length && !playlists.length) return html`<div class="empty">No results</div>`;
     return html`<ul class="results">
+      ${playlists.map((row) => this._playlistRow(row, "sp", canPlay))}
       ${tracks.map((track, index) => this._trackRow(track, index))}
       ${albums.map((album, index) => this._albumRow(album, index))}
     </ul>`;
@@ -900,7 +931,7 @@ export class AurralCard extends LitElement {
           type="search"
           enterkeyhint="search"
           autocomplete="off"
-          placeholder="Search songs to play or add"
+          placeholder="Search songs, albums, playlists"
           aria-label="Search Aurral"
           maxlength="200"
           .value=${this._query}
@@ -953,6 +984,12 @@ export class AurralCard extends LitElement {
     const view = tabs.some((tab) => tab.view === this._view) ? this._view : "home";
     const heading = tabs.find((tab) => tab.view === view)?.label ?? "";
     return html`<ha-card .header=${this._config.title || undefined}>
+      ${this._stale
+        ? html`<div class="stale" role="status">
+            <span>This card is out of date. Aurral was updated to ${String(stateObj.attributes.integration_version)}.</span>
+            <button class="device" @click=${this._reload}>${icon(ICON.refresh)}<span>Reload</span></button>
+          </div>`
+        : nothing}
       <div class="content ${view}">
         ${stateObj.state === "unavailable"
           ? html`<div class="empty">Aurral is unavailable</div>`
@@ -1414,6 +1451,23 @@ export class AurralCard extends LitElement {
       text-align: center;
     }
 
+    .stale {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      background: var(--warning-color, #ffa600);
+      color: #000;
+    }
+    .stale span {
+      flex: 1;
+      min-width: 0;
+    }
+    .stale .device {
+      background: rgba(0, 0, 0, 0.15);
+      color: #000;
+    }
+
     /* Function buttons */
     .footer {
       display: flex;
@@ -1438,6 +1492,8 @@ declare global {
     customCards?: Array<Record<string, unknown>>;
   }
 }
+
+console.info(`%c AURRAL-CARD %c ${CARD_VERSION} `, "background:#1f2a44;color:#f5c26b", "");
 
 window.customCards = window.customCards || [];
 if (!window.customCards.some((card) => card.type === CARD_TYPE)) {

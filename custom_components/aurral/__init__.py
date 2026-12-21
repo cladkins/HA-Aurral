@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from homeassistant.components.frontend import add_extra_js_url
-from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, ConfigEntryNotReady
@@ -35,6 +34,7 @@ from .const import (
     DEFAULT_STREAM_FORMAT,
     DOMAIN,
 )
+from .card_view import AurralCardView
 from .config_flow import parse_usernames
 from .coordinator import AurralConfigEntry, AurralCoordinator, AurralData
 from .image_view import AurralImageView
@@ -55,13 +55,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(AurralStreamView())
     hass.http.register_view(AurralJobStreamView())
     card = Path(__file__).parent / "frontend" / CARD_FILENAME
-    if card.is_file():
+
+    def read_card() -> bytes | None:
+        return card.read_bytes() if card.is_file() else None
+
+    if (content := await hass.async_add_executor_job(read_card)) is not None:
         integration = await async_get_integration(hass, DOMAIN)
-        url = f"{CARD_URL_BASE}/{CARD_FILENAME}"
-        await hass.http.async_register_static_paths(
-            [StaticPathConfig(url, str(card), cache_headers=False)]
-        )
-        add_extra_js_url(hass, f"{url}?v={integration.version}")
+        hass.http.register_view(AurralCardView(content))
+        add_extra_js_url(hass, f"{CARD_URL_BASE}/{CARD_FILENAME}?v={integration.version}")
     return True
 
 
