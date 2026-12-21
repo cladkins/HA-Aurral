@@ -30,9 +30,11 @@ By hand: copy `custom_components/aurral` into the `custom_components` folder of 
 
 1. In Aurral, sign in as the account Home Assistant acts as. Copy its personal API key from **Settings > Profile > Security & access**. The admin API key is not supported.
 2. In Home Assistant, open **Settings > Devices & services > Add integration** and pick **Aurral**.
-3. Enter the Aurral address, the API key, and the account password.
+3. Enter the Aurral address and the API key. To see and control live playback, also enter the username and password of the same account.
 
-The password is optional. Aurral's live player channel refuses API keys, so the password is what lets Home Assistant see and control playback as it happens. Without it you still get search, add to library, sensors, and the saved play queue, with no playback control.
+The username and password are optional. Aurral's live player channel refuses API keys, so the sign-in is what lets Home Assistant see and control playback as it happens. Without it you still get search, add to library, sensors, and the saved play queue, with no playback control.
+
+The API key and the sign-in have to belong to one Aurral account. Aurral ties the play queue and the live player to an account, so the form refuses a username that does not match the key. Nothing about the account is fixed in the code. To use a different account, enter its key and its sign-in.
 
 To change the server or the account later, open the integration and choose **Reconfigure**. If Aurral refuses the saved key or password, Home Assistant asks you to sign in again.
 

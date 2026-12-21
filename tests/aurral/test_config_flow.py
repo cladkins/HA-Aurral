@@ -22,7 +22,7 @@ async def _submit(hass: HomeAssistant, data: dict[str, Any]) -> Any:
 
 
 async def test_user_flow_with_password(hass: HomeAssistant, aurral: FakeAurral) -> None:
-    result = await _submit(hass, {"url": aurral.url + "/", "api_key": API_KEY, "password": PASSWORD})
+    result = await _submit(hass, {"url": aurral.url + "/", "api_key": API_KEY, "username": " HomeAssistant ", "password": PASSWORD})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == f"Aurral ({USERNAME})"
     assert result["data"] == {"url": aurral.url, "api_key": API_KEY, "username": USERNAME, "password": PASSWORD}
@@ -44,8 +44,15 @@ async def test_user_flow_errors(hass: HomeAssistant, aurral: FakeAurral) -> None
     assert result["errors"] == {"base": "cannot_connect"}
     result = await _submit(hass, {"url": aurral.url, "api_key": "wrong"})
     assert result["errors"] == {"api_key": "invalid_auth"}
-    result = await _submit(hass, {"url": aurral.url, "api_key": API_KEY, "password": "wrong"})
+    result = await _submit(hass, {"url": aurral.url, "api_key": API_KEY, "username": USERNAME, "password": "wrong"})
     assert result["errors"] == {"password": "invalid_password"}
+    result = await _submit(hass, {"url": aurral.url, "api_key": API_KEY, "username": "someone-else", "password": PASSWORD})
+    assert result["errors"] == {"username": "username_mismatch"}
+    result = await _submit(hass, {"url": aurral.url, "api_key": API_KEY, "password": PASSWORD})
+    assert result["errors"] == {"username": "username_required"}
+    result = await _submit(hass, {"url": aurral.url, "api_key": API_KEY, "username": USERNAME})
+    assert result["errors"] == {"password": "password_required"}
+    assert aurral.logins == 0, "no sign-in is attempted for a mismatched or incomplete account"
     aurral.user = {**aurral.user, "id": -1}
     result = await _submit(hass, {"url": aurral.url, "api_key": API_KEY})
     assert result["errors"] == {"api_key": "admin_key"}
@@ -67,7 +74,7 @@ async def test_reauth(hass: HomeAssistant, aurral: FakeAurral) -> None:
     assert result["step_id"] == "reauth_confirm"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"api_key": "still-wrong"})
     assert result["errors"] == {"api_key": "invalid_auth"}
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"api_key": API_KEY, "password": PASSWORD})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"api_key": API_KEY, "username": USERNAME, "password": PASSWORD})
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "reauth_successful"
     assert entry.data["api_key"] == API_KEY and entry.data["password"] == PASSWORD
     await hass.async_block_till_done()
