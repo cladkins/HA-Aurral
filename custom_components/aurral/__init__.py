@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from homeassistant.components.frontend import add_extra_js_url
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -100,6 +100,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AurralConfigEntry) -> bo
         coordinator.async_update_listeners,
     )
     entry.async_on_unload(speakers.async_close)
+
+    async def _save_on_stop(_: Event) -> None:
+        # Entries stay loaded at shutdown, so save the position here for the next start.
+        await speakers.async_save_position()
+
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _save_on_stop))
     data = AurralData(
         client=client,
         coordinator=coordinator,

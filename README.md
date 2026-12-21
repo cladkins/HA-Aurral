@@ -126,7 +126,8 @@ How it works:
 - Home Assistant keeps the queue. It hands the speaker one track at a time and starts the next when a track ends.
 - The speaker gets a Home Assistant address signed for that one track. The address expires after 12 hours. Home Assistant fetches the audio from Aurral with the API key and relays it, so no Aurral key, password, or session ever reaches a speaker.
 - Aurral stays in step. Home Assistant saves the queue and position to Aurral's play queue, shares what is playing, and records a play in your Aurral history after half a track or at its end.
-- With nothing queued, Play picks up Aurral's saved queue.
+- With nothing queued, Play picks up Aurral's saved queue, at the saved position in the song when the speaker supports seeking.
+- The position is saved when you pause, and when Home Assistant stops or the integration reloads. After a restart, press Play to carry on. A crash or power loss saves no position, so the song starts over.
 - Pause, play, next, previous, shuffle, repeat, and the queue work on every speaker. Seek and volume work when the speaker supports them.
 - The chosen playback device, shuffle, and repeat are remembered across Home Assistant restarts.
 
