@@ -29,12 +29,13 @@ from .const import (
     SERVICE_GET_QUEUE,
     SERVICE_PLAY_ALBUM,
     SERVICE_PLAY_PLAYLIST,
+    SERVICE_PLAY_RADIO,
     SERVICE_PLAY_TRACK,
     SERVICE_QUEUE_JUMP,
     SERVICE_QUEUE_REMOVE,
     SERVICE_SEARCH,
 )
-from . import playlists as playlist_ops, queue as queue_ops
+from . import playlists as playlist_ops, queue as queue_ops, radio as radio_ops
 from .playback import async_play_tracks
 from .coordinator import AurralConfigEntry, AurralData
 from .playback import album_media_id, async_play, track_media_id
@@ -73,6 +74,17 @@ PLAY_PLAYLIST_SCHEMA = vol.Schema(
         **_ENTRY,
         vol.Required("playlist_id"): vol.All(cv.string, vol.Length(min=1, max=128)),
         vol.Optional("shuffle", default=False): cv.boolean,
+        _ENQUEUE: _ENQUEUE_VALUES,
+    }
+)
+PLAY_RADIO_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Optional("library_track_id"): _ID,
+        vol.Optional("library_album_id"): _ID,
+        vol.Optional("artist_name"): _TEXT,
+        vol.Optional("artist_mbid"): cv.string,
+        vol.Optional("limit", default=radio_ops.DEFAULT_LIMIT): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
         _ENQUEUE: _ENQUEUE_VALUES,
     }
 )
@@ -340,6 +352,25 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     hass.services.async_register(DOMAIN, SERVICE_BROWSE_PLAYLISTS, browse_playlists, GET_QUEUE_SCHEMA, SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, SERVICE_PLAY_PLAYLIST, play_playlist, PLAY_PLAYLIST_SCHEMA)
+
+    async def play_radio(call: ServiceCall) -> ServiceResponse:
+        _, data = _entry_data(hass, call)
+        try:
+            artist_mbid = validate_mbid(call.data.get("artist_mbid"))
+        except InvalidInput as err:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="invalid_input") from err
+        queued = await radio_ops.async_play_radio(
+            data,
+            track_id=call.data.get("library_track_id"),
+            album_id=call.data.get("library_album_id"),
+            artist_mbid=artist_mbid,
+            artist_name=call.data.get("artist_name"),
+            limit=call.data["limit"],
+            enqueue=call.data["enqueue"],
+        )
+        return {"queued": queued} if call.return_response else None
+
+    hass.services.async_register(DOMAIN, SERVICE_PLAY_RADIO, play_radio, PLAY_RADIO_SCHEMA, SupportsResponse.OPTIONAL)
 
     async def get_queue(call: ServiceCall) -> ServiceResponse:
         _, data = _entry_data(hass, call)

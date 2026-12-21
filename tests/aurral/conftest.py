@@ -100,6 +100,9 @@ class FakeAurral:
         self.stream_requests: list[tuple[str, str, Any, dict[str, str]]] = []
         self.saved_queues: list[dict[str, Any]] = []
         self.saved_position_ms = 0
+        self.radio_requests: list[dict[str, Any]] = []
+        self.radio_pool = 8
+        self.radio_junk: list[Any] = []
         self.play_events: list[tuple[str, dict[str, Any]]] = []
         self.app = web.Application(middlewares=[self._record])
         add = self.app.router.add_route
@@ -121,6 +124,7 @@ class FakeAurral:
         add("PUT", "/api/play-queue", self.save_queue)
         add("POST", "/api/play-events", self.play_event)
         add("POST", "/api/play-events/now-playing", self.play_event)
+        add("POST", "/api/library/radio", self.radio)
         add("GET", "/api/playlists/status", self.playlist_status)
         add("GET", "/api/playlists/jobs/{playlist_id}", self.playlist_jobs)
         add("GET", "/api/playlists/stream/{job_id}", self.playlist_stream)
@@ -151,6 +155,24 @@ class FakeAurral:
             return self._deny()
         visible = [p for p in PLAYLISTS if self._can_see(request, p["id"])]
         return web.json_response({"flows": [], "staticPlaylists": visible})
+
+    async def radio(self, request: web.Request) -> web.Response:
+        """A station of made-up Library songs. Honors exclude and limit, and can run dry."""
+        if not self._authed(request):
+            return self._deny()
+        body = await request.json()
+        self.radio_requests.append(body)
+        if not any(body.get(key) for key in ("trackIds", "albumIds", "artists")):
+            return web.json_response({"error": "Bad request"}, status=400)
+        skip = set(body.get("exclude") or []) | set(body.get("trackIds") or [])
+        pool = [str(number) for number in range(500, 500 + self.radio_pool)]
+        picks = [number for number in pool if number not in skip][: body.get("limit", 25)]
+        tracks = [
+            {"id": number, "title": f"Radio {number}", "artist": "Station Band", "album": "On Air", "durationMs": 180000,
+             "libraryTrackId": int(number), "libraryAlbumId": 90, "streamPath": f"/library/stream/90/{number}"}
+            for number in picks
+        ]
+        return web.json_response({"tracks": tracks + self.radio_junk})
 
     async def playlist_jobs(self, request: web.Request) -> web.Response:
         playlist_id = request.match_info["playlist_id"]
