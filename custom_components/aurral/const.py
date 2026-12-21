@@ -27,6 +27,9 @@ SERVICE_SEARCH = "search"
 SERVICE_ADD_TRACK = "add_track"
 SERVICE_PLAY_TRACK = "play_track"
 SERVICE_PLAY_ALBUM = "play_album"
+SERVICE_GET_QUEUE = "get_queue"
+SERVICE_QUEUE_JUMP = "queue_jump"
+SERVICE_QUEUE_REMOVE = "queue_remove"
 
 MEDIA_ID_PREFIX = "aurral"
 

@@ -1,14 +1,35 @@
 {
   "entity": {
     "sensor": {
-      "active_downloads": { "default": "mdi:download" },
-      "queue_length": { "default": "mdi:playlist-music" }
+      "active_downloads": {
+        "default": "mdi:download"
+      },
+      "queue_length": {
+        "default": "mdi:playlist-music"
+      }
     }
   },
   "services": {
-    "search": { "service": "mdi:magnify" },
-    "add_track": { "service": "mdi:music-note-plus" },
-    "play_track": { "service": "mdi:play" },
-    "play_album": { "service": "mdi:album" }
+    "search": {
+      "service": "mdi:magnify"
+    },
+    "add_track": {
+      "service": "mdi:music-note-plus"
+    },
+    "play_track": {
+      "service": "mdi:play"
+    },
+    "play_album": {
+      "service": "mdi:album"
+    },
+    "get_queue": {
+      "service": "mdi:playlist-music"
+    },
+    "queue_jump": {
+      "service": "mdi:playlist-play"
+    },
+    "queue_remove": {
+      "service": "mdi:playlist-remove"
+    }
   }
 }

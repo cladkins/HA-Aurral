@@ -183,6 +183,44 @@
           "description": "What to do with the current queue."
         }
       }
+    },
+    "get_queue": {
+      "name": "Get queue",
+      "description": "Returns the play queue of the playback device in use, around the current track.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Aurral account",
+          "description": "Needed only with more than one Aurral account."
+        }
+      }
+    },
+    "queue_jump": {
+      "name": "Jump to queue entry",
+      "description": "Plays the queue entry at a position.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Aurral account",
+          "description": "Needed only with more than one Aurral account."
+        },
+        "index": {
+          "name": "Position",
+          "description": "The entry's index from Get queue."
+        }
+      }
+    },
+    "queue_remove": {
+      "name": "Remove queue entry",
+      "description": "Removes the queue entry at a position.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Aurral account",
+          "description": "Needed only with more than one Aurral account."
+        },
+        "index": {
+          "name": "Position",
+          "description": "The entry's index from Get queue."
+        }
+      }
     }
   },
   "exceptions": {
@@ -242,6 +280,12 @@
     },
     "speaker_failed": {
       "message": "The speaker refused the request."
+    },
+    "queue_changed": {
+      "message": "The queue changed. Reload it and try again."
+    },
+    "queue_not_editable": {
+      "message": "Pick a playback device to change the queue."
     }
   },
   "options": {

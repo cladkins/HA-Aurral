@@ -98,3 +98,35 @@ play_album:
             - play
             - next
             - add
+get_queue:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: aurral
+queue_jump:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: aurral
+    index:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 999
+          mode: box
+queue_remove:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: aurral
+    index:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 999
+          mode: box
