@@ -198,6 +198,14 @@ The visual editor picks the Aurral media player, sets the library album order, a
 
 The layout takes its cues from the Mediocre Media Player Cards project by Anton T. Adamsen. No code from that project is used.
 
+### If the card looks out of date
+
+Browsers and wall tablet apps keep copies of dashboard files. After an update, the card can keep showing its old layout.
+
+- From version 0.6.1 on, the card checks itself. When the integration is newer than the card the browser is running, the card shows a yellow bar with a **Reload** button. Tap it.
+- For a card older than 0.6.1, clear the copy by hand once. In a browser, hard-refresh with Ctrl+Shift+R, or Cmd+Shift+R on a Mac. In the Home Assistant app, open Settings, Companion app, Debugging, and reset the frontend cache.
+- To see which version a browser is running, open its developer console. The card prints `AURRAL-CARD` and its version when it loads.
+
 ### Known limits
 
 - **Speaker playback is one track at a time.** Home Assistant starts each track when the last one ends, so there is a short gap between tracks and no crossfade.

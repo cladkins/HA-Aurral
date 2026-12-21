@@ -250,3 +250,29 @@ async def test_browse_albums_and_add_album(hass: HomeAssistant, aurral: FakeAurr
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(DOMAIN, "add_album", {"album_mbid": "48117b90-a16e-34ca-a514-19c702df1158", "album_name": "A",
                                                              "artist_mbid": "056e4f3e-d505-4dad-8ec1-d04f521cbb56", "artist_name": "B"}, blocking=True)
+
+
+async def test_card_is_served_fresh_and_carries_the_version(
+    hass: HomeAssistant, aurral: FakeAurral, live: MockConfigEntry, hass_client_no_auth: Any
+) -> None:
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).parents[2] / "custom_components" / "aurral"
+    version = json.loads((root / "manifest.json").read_text())["version"]
+    built = (root / "frontend" / "aurral-card.js").read_bytes()
+    assert b"AURRAL-CARD" in built
+    assert version.encode() in built, "rebuild the card after changing the version"
+
+    client = await hass_client_no_auth()
+    response = await client.get("/aurral_static/aurral-card.js?v=0.2.0")
+    assert response.status == 200 and await response.read() == built, "an old address still gets the new file"
+    assert response.headers["Cache-Control"] == "no-cache", "the browser has to check back every time"
+    assert response.headers["Content-Type"].startswith("text/javascript")
+    etag = response.headers["ETag"]
+    again = await client.get("/aurral_static/aurral-card.js", headers={"If-None-Match": etag})
+    assert again.status == 304 and await again.read() == b""
+    changed = await client.get("/aurral_static/aurral-card.js", headers={"If-None-Match": '"other"'})
+    assert changed.status == 200
+
+    assert hass.states.get(PLAYER).attributes["integration_version"] == version

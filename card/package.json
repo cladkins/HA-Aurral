@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "esbuild src/aurral-card.ts --bundle --format=esm --target=es2021 --minify --outfile=../custom_components/aurral/frontend/aurral-card.js",
+    "build": "node build.mjs",
     "check": "npm run typecheck && npm run build"
   },
   "dependencies": {
