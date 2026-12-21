@@ -143,6 +143,3 @@ jobs:
         uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
         with:
           category: integration
-          # topics and description are GitHub repository settings, not files.
-          # Remove these two once the repository has a description and topics.
-          ignore: topics description
