@@ -240,7 +240,7 @@ class AurralMediaPlayer(CoordinatorEntity[AurralCoordinator], MediaPlayerEntity)
     @property
     def media_duration(self) -> float | None:
         if (speaker := self._speaker) is not None:
-            return speaker.current.duration if speaker.current else None
+            return speaker.duration
         live = self._live
         if live is not None:
             return live.duration or (live.track.duration if live.track else None)

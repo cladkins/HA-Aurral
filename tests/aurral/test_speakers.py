@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -19,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.network import NoURLAvailableError
+from homeassistant.util import dt as dt_util
 
 from custom_components.aurral.const import DOMAIN
 
@@ -42,6 +44,7 @@ class FakeSpeaker(MediaPlayerEntity):
         | MediaPlayerEntityFeature.SEEK
         | MediaPlayerEntityFeature.VOLUME_SET
         | MediaPlayerEntityFeature.VOLUME_MUTE
+        | MediaPlayerEntityFeature.MEDIA_ENQUEUE
     )
 
     def __init__(self) -> None:
@@ -529,3 +532,183 @@ async def test_radio_on_an_aurral_player(hass: HomeAssistant, aurral: FakeAurral
     assert command["type"] == "play_queue"
     assert [t["libraryTrackId"] for t in command["tracks"]] == [119, 500, 501]
     assert command["tracks"][1]["src"] == "/library/file-stream/90/500"
+
+
+OFFICE = "media_player.office"
+
+
+async def _second_speaker(hass: HomeAssistant) -> FakeSpeaker:
+    office = FakeSpeaker()
+    office.entity_id = OFFICE
+    office._attr_name = "Office"
+    await hass.data[DATA_COMPONENT].async_add_entities([office])
+    await hass.async_block_till_done()
+    return office
+
+
+async def test_switching_speakers_moves_the_music(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, kitchen = rig
+    session = _session(entry)
+    office = await _second_speaker(hass)
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    kitchen.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    await _call(hass, "media_next_track")
+    kitchen.set(MediaPlayerState.BUFFERING)
+    kitchen.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    session._played, session._playing_since = 71.0, None
+
+    await session.async_set_target(OFFICE)
+    assert ("stop", None) in kitchen.calls, "the old speaker stops"
+    assert session.target == OFFICE and session.active and session.index == 1
+    assert len(office.urls) == 1 and "/57/120?" in office.urls[0], "the same song starts on the new speaker"
+    assert not any(c[0] == "seek" for c in office.calls), "the seek waits for the speaker to play"
+    office.set(MediaPlayerState.PLAYING)
+    await wait_for(lambda: any(c[0] == "seek" for c in office.calls))
+    position = next(c[1] for c in office.calls if c[0] == "seek")
+    assert 71.0 <= position < 73.0 and session.elapsed >= 71.0
+    assert hass.states.get(PLAYER).attributes["media_title"] == "So Cool"
+    assert [t.track_id for t in session.queue] == [119, 120], "the queue is kept"
+
+    # The old speaker going idle after the move changes nothing.
+    kitchen.set(MediaPlayerState.IDLE)
+    await hass.async_block_till_done()
+    assert session.active and len(office.urls) == 1
+
+
+async def test_switching_speakers_while_paused_stays_silent(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, kitchen = rig
+    session = _session(entry)
+    office = await _second_speaker(hass)
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    kitchen.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    session._played = 40.0
+    session._playing_since = None
+    await _call(hass, "media_pause")
+
+    await session.async_set_target(OFFICE)
+    assert not office.urls and not session.active, "paused music does not start by itself"
+    await session.async_play()
+    assert "/57/119?" in office.urls[-1]
+    office.set(MediaPlayerState.PLAYING)
+    await wait_for(lambda: any(c[0] == "seek" for c in office.calls))
+    assert 40.0 <= next(c[1] for c in office.calls if c[0] == "seek") < 42.0
+
+
+async def test_switching_speakers_edge_cases(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, kitchen = rig
+    session = _session(entry)
+    office = await _second_speaker(hass)
+    await _call(hass, "select_source", source="Kitchen")
+
+    # Nothing playing: the switch starts nothing.
+    await session.async_set_target(OFFICE)
+    assert not office.urls and not session.active
+    await session.async_set_target(SPEAKER)
+
+    # One second in: the song starts over, with no seek.
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    kitchen.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    session._played, session._playing_since = 1.0, None
+    await session.async_set_target(OFFICE)
+    office.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    assert len(office.urls) == 1 and not any(c[0] == "seek" for c in office.calls)
+
+    # Past the half-way mark the play was counted on the old speaker. It is not counted twice.
+    session._played, session._playing_since = 150.0, None
+    await session.async_set_target(SPEAKER)
+    await wait_for(lambda: sum(kind == "play-events" for kind, _ in aurral.play_events) == 1)
+    kitchen.set(MediaPlayerState.BUFFERING)
+    kitchen.set(MediaPlayerState.PLAYING)
+    await wait_for(lambda: any(c[0] == "seek" for c in kitchen.calls))
+    session._grace_until = 0
+    session._played = 189.0
+    kitchen.set(MediaPlayerState.IDLE)
+    await wait_for(lambda: session.index == 1)
+    await hass.async_block_till_done()
+    assert sum(kind == "play-events" for kind, _ in aurral.play_events) == 1
+
+    # Leaving speakers for no speaker stops the music and moves nothing.
+    await session.async_set_target(None)
+    assert not session.active and session.target is None
+
+
+def _report_position(speaker: FakeSpeaker, position: float) -> None:
+    speaker._attr_media_position = position
+    speaker._attr_media_position_updated_at = dt_util.utcnow()
+    speaker.async_write_ha_state()
+
+
+async def test_a_speaker_that_stays_playing_still_advances(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    """Some speakers loop a song or play on from a queue of their own, and never go idle."""
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    assert speaker.calls[-1][1]["enqueue"] == "replace", "the speaker drops any queue of its own"
+    speaker.set(MediaPlayerState.PLAYING)
+    _report_position(speaker, 0)
+    await hass.async_block_till_done()
+    session._grace_until = 0
+    assert session._end_timer is not None
+
+    # Mid-song position reports change nothing, even one back at the start.
+    session._played, session._playing_since = 60.0, None
+    _report_position(speaker, 61)
+    _report_position(speaker, 0)
+    await hass.async_block_till_done()
+    assert session.index == 0 and len(speaker.urls) == 1
+
+    # At the end the speaker starts over without going idle. That is the end of our song.
+    session._played = 189.0
+    _report_position(speaker, 0)
+    await wait_for(lambda: len(speaker.urls) == 2)
+    assert session.index == 1 and "/57/120?" in speaker.urls[-1]
+    assert hass.states.get(PLAYER).attributes["media_title"] == "So Cool"
+    await wait_for(lambda: any(kind == "play-events" for kind, _ in aurral.play_events))
+
+
+async def test_a_silent_overrun_advances_as_a_last_resort(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    speaker.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+
+    # The timer fires early after a pause moved the end. It waits again.
+    session._played = 100.0
+    session._overrun(None)
+    await hass.async_block_till_done()
+    assert session.index == 0 and session._end_timer is not None
+
+    # Past the length of the song, with the speaker still "playing" and saying nothing.
+    session._played = 200.0
+    session._overrun(None)
+    await wait_for(lambda: len(speaker.urls) == 2)
+    assert session.index == 1
+
+    # Pausing disarms the timer. Unloading does too.
+    speaker.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    await _call(hass, "media_pause")
+    assert session._end_timer is None
+
+
+async def test_song_length_falls_back_to_what_the_speaker_reports(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    session.queue[0] = dataclasses.replace(session.queue[0], duration=None)
+    assert session.duration is None
+    speaker._attr_media_duration = 169
+    speaker.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    assert session.duration == 169.0 and hass.states.get(PLAYER).attributes["media_duration"] == 169.0
