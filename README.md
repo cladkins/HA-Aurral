@@ -199,6 +199,23 @@ Away from Now playing, a small strip at the top keeps the current song and a pla
 
 The visual editor picks the Aurral media player, sets the library album order, and hides any of the device chips, the volume bar, or the Search, Library, Playlists, and Queue buttons.
 
+**Devices to show, per card.** In the visual editor, add device names under "Devices to show", one entry per device, as the chips show them. In YAML:
+
+```yaml
+devices:
+  - Kitchen
+  - Living Room
+```
+
+The card then shows chips for those devices only. Leave the list empty to show every device. The list hides chips on this card. Other cards, and the default device below, are not affected.
+
+**Default playback device, per card.** In the visual editor, type a device name into "Default playback device", as the device chip shows it. In YAML, set `default_device: Kitchen`. Each card holds its own default, so the kitchen tablet sends music to the kitchen and the office tablet to the office.
+
+- The card switches to its default device when it starts new music: Play on an album, song, or playlist, or the Play button while nothing is on.
+- Music that is playing or paused on another device stays there when you press Play or add a song to the queue.
+- Starting a new album, song, or playlist from the card moves the music to the card's default device. The player holds one queue, so the other device stops.
+- The default chip shows a "default" tag. A name that matches no device does nothing.
+
 The layout takes its cues from the Mediocre Media Player Cards project by Anton T. Adamsen. No code from that project is used.
 
 ### If the card looks out of date
