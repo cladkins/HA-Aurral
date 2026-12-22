@@ -11,6 +11,7 @@ Add-ons that connect [Aurral](https://github.com/lklynet/aurral), a self-hosted 
 | Part | Status | What it is |
 | --- | --- | --- |
 | [Save plays](plugins/save-plays/) | Available | An Aurral plugin that saves every song people play to your Library, including songs played on Home Assistant speakers, and can seed the Library from each user's Spotify import. |
+| [DJ](plugins/dj/) | Early draft, needs Aurral 3.4.2 nightly | An Aurral plugin that hosts your Library like a radio DJ: a set of songs with a short spoken break ahead of every few, written by your own LLM and read by your own speech server. |
 | [Spotify playlist batch import](#import-all-your-spotify-playlists) | Available | A script that imports many Spotify playlists into Aurral in one run. Aurral's web app imports one per pass. |
 | [Home Assistant integration](#home-assistant-integration) | Phase 2 | A media player, sensors, and actions for one Aurral account. |
 | [Dashboard card](#dashboard-card) | Phase 2 | Now playing, playback control, search, add to library, and play. Sized for wall tablets. |
@@ -18,6 +19,8 @@ Add-ons that connect [Aurral](https://github.com/lklynet/aurral), a self-hosted 
 ## Install the Aurral plugin
 
 In Aurral, open **Settings > Plugins**, paste `https://github.com/cladkins/HA-Aurral`, and choose **Save plays**. The plugin's [README](plugins/save-plays/README.md) covers settings and what to know before you turn it on.
+
+**DJ** installs the same way on an Aurral with plugin API 2, which today means a 3.4.2 nightly build. On Aurral 3.4.1 it is listed as not loadable, and Save plays is unaffected. Its [README](plugins/dj/README.md) covers what it needs.
 
 ## Import all your Spotify playlists
 
@@ -286,6 +289,7 @@ Run the tests with:
 ```sh
 node tests/check-plugins.mjs
 node tests/save-plays/run.mjs
+node tests/dj/run.mjs
 python3 tests/import-spotify-playlists/run.py
 ```
 
