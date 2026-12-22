@@ -13,7 +13,12 @@ import { join } from "node:path";
 
 const pluginsFolder = fileURLToPath(new URL("../plugins/", import.meta.url));
 const SCHEDULES = ["15m", "1h", "6h", "24h"];
-const SETTING_TYPES = ["text", "password", "number", "boolean"];
+const SETTING_TYPES = ["text", "password", "number", "boolean", "tags", "select", "folder"];
+// Host features a plugin can list under "requires" (plugin API 2).
+const HOST_FEATURES = [
+  "pages", "albumGroupPages", "userAccess", "actionResults", "actionForms", "personalSettings",
+  "sections", "homePages", "search", "libraryEvents", "playbackEvents", "playerControl",
+];
 
 const folders = (await readdir(pluginsFolder, { withFileTypes: true }))
   .filter((entry) => entry.isDirectory())
@@ -26,20 +31,31 @@ for (const folder of folders) {
 
   assert.match(manifest.id, /^[a-z0-9-]+$/, `${where}: id must be lowercase letters, numbers and -`);
   assert.equal(manifest.id, folder, `${where}: id must match the folder name`);
-  assert.equal(manifest.api, 1, `${where}: api must be 1`);
+  assert.ok([1, 2].includes(manifest.api), `${where}: api must be 1 or 2`);
+  for (const feature of manifest.requires ?? []) {
+    assert.equal(manifest.api, 2, `${where}: "requires" needs api 2`);
+    assert.ok(HOST_FEATURES.includes(feature), `${where}: requires an unknown feature, ${feature}`);
+  }
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/, `${where}: version must look like 1.2.3`);
   assert.ok(manifest.name && manifest.description, `${where}: name and description are required`);
   if (manifest.repository !== undefined) {
     assert.match(manifest.repository, /^https:\/\//, `${where}: repository must be an https link`);
   }
 
-  const keys = new Set();
-  for (const setting of manifest.settings ?? []) {
-    assert.ok(setting.key && setting.label, `${where}: every setting needs a key and a label`);
-    assert.ok(SETTING_TYPES.includes(setting.type), `${where}: setting ${setting.key} has an unknown type`);
-    assert.ok(!keys.has(setting.key), `${where}: setting ${setting.key} is listed twice`);
-    keys.add(setting.key);
+  for (const list of [manifest.settings ?? [], manifest.personalSettings ?? []]) {
+    const keys = new Set();
+    for (const setting of list) {
+      assert.ok(setting.key && setting.label, `${where}: every setting needs a key and a label`);
+      assert.ok(SETTING_TYPES.includes(setting.type), `${where}: setting ${setting.key} has an unknown type`);
+      assert.ok(!keys.has(setting.key), `${where}: setting ${setting.key} is listed twice`);
+      keys.add(setting.key);
+    }
   }
+  // Only an admin picks server folders.
+  assert.ok(
+    !(manifest.personalSettings ?? []).some((setting) => setting.type === "folder"),
+    `${where}: a personal setting cannot be a folder`,
+  );
 
   const { default: plugin } = await import(pathToFileURL(join(pluginsFolder, folder, "index.js")).href);
   assert.equal(typeof plugin, "object", `${where}: index.js needs a default export`);
@@ -56,6 +72,7 @@ for (const folder of folders) {
     assert.equal(typeof plugin.scheduled, "function", `${where}: scheduled is missing`);
   }
   if (manifest.radio) assert.equal(typeof plugin.radio, "function", `${where}: radio is missing`);
+  if (manifest.pages) assert.equal(typeof plugin.page, "function", `${where}: page is missing`);
   if (manifest.importList) {
     assert.equal(typeof plugin.importList?.fetch, "function", `${where}: importList.fetch is missing`);
   }
