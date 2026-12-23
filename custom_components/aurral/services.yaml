@@ -252,3 +252,27 @@ play_radio:
             - play
             - next
             - add
+play_dj:
+  fields:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: aurral
+    request:
+      example: "90s rock"
+      selector:
+        text:
+    keep_going:
+      default: true
+      selector:
+        boolean:
+    enqueue:
+      default: replace
+      selector:
+        select:
+          translation_key: enqueue
+          options:
+            - replace
+            - play
+            - next
+            - add
