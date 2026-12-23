@@ -65,7 +65,7 @@ Each listener also has one setting of their own under **Settings > My plugins**:
 - **It acts as an admin and as the listener.** The admin key is used for the Library scan only. Everything else runs as the listener who pressed the button: reading their plays, picking songs, and setting their taste exclusions.
 - **Song titles go to your LLM, and break text goes to your speech server.** So does the listener's request and the name they chose. Use servers you trust.
 - **Requests are loose.** The LLM suggests artists and genres, and Aurral matches them against what the Library has. A request the Library cannot match plays the listener's own mix, and the message says so.
-- **Home Assistant speakers.** The set starts in the Aurral player of the listener who pressed the button. The Home Assistant integration in this repository does not start DJ sets yet.
+- **Home Assistant speakers.** The set starts in the Aurral player of the listener who pressed the button. To start a set on a Home Assistant speaker, use the Home Assistant integration in this repository: its `aurral.play_dj` action, or the DJ button on its dashboard card.
 
 ## Where to watch it work
 

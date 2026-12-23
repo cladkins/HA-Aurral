@@ -85,6 +85,8 @@ export interface AurralCardConfig {
   show_library?: boolean;
   show_playlists?: boolean;
   show_radio?: boolean;
+  /** Show the DJ button. Off unless set, because it needs the DJ plugin on the Aurral server. */
+  show_dj?: boolean;
   /** Card height in pixels outside a Sections dashboard, where the Layout tab sets the size. */
   height?: number;
   library_sort?: "default" | "played" | "plays" | "released" | "random";
@@ -212,6 +214,7 @@ const EDITOR_DEFAULTS = {
   show_library: true,
   show_playlists: true,
   show_radio: true,
+  show_dj: false,
 };
 
 const EDITOR_LABELS: Record<string, string> = {
@@ -226,6 +229,7 @@ const EDITOR_LABELS: Record<string, string> = {
   show_library: "Show the Library button",
   show_playlists: "Show the Playlists button",
   show_radio: "Show the Start radio buttons",
+  show_dj: "Show the DJ button",
   height: "Card height (optional)",
   library_sort: "Library album order",
 };
@@ -275,6 +279,7 @@ export const editorSchema = (offered: string[], config: Partial<AurralCardConfig
     { name: "show_library", selector: { boolean: {} } },
     { name: "show_playlists", selector: { boolean: {} } },
     { name: "show_radio", selector: { boolean: {} } },
+    { name: "show_dj", selector: { boolean: {} } },
     { name: "height", selector: { number: { min: MIN_HEIGHT, max: MAX_HEIGHT, step: 10, mode: "box", unit_of_measurement: "px" } } },
     {
       name: "library_sort",
@@ -352,6 +357,7 @@ export class AurralCardEditor extends LitElement {
     const helpers: Record<string, string> = {
       devices: `Tick the devices this card shows as chips. Leave all unticked to show every device.${help}`,
       default_device: `Music started from this card goes to this device. Pick "No default" to keep the device in use.${help}`,
+      show_dj: "Starts a DJ set: songs from your Library with a short spoken break ahead of every few. Needs the DJ plugin on the Aurral server.",
       height: `The card keeps this height in every view. Leave empty for ${DEFAULT_HEIGHT} px. On a Sections dashboard this is ignored. Set the size on the Layout tab there.`,
     };
     return html`<ha-form
@@ -718,7 +724,8 @@ export class AurralCard extends LitElement {
       });
       if (seq !== this._searchSeq) return;
       this._results = result.response;
-      this._status = {};
+      // New results reuse the row keys. A DJ set that is still building keeps its state.
+      this._status = this._status.dj ? { dj: this._status.dj } : {};
       [...result.response.tracks, ...result.response.albums, ...(result.response.playlists ?? [])].forEach(
         (item) => void this._loadImage(item.image_path),
       );
@@ -1099,6 +1106,27 @@ export class AurralCard extends LitElement {
     return button === nothing ? nothing : html`<div class="now-radio">${button}</div>`;
   }
 
+  /**
+   * Start a DJ set: Library songs with spoken breaks, built by the DJ plugin on the
+   * Aurral server. The card cannot tell whether the plugin is there, so the button
+   * shows only when the card's config asks for it.
+   */
+  private _renderNowDj(): TemplateResult | typeof nothing {
+    if (this._config?.show_dj !== true || !this._supports(FEATURE.PLAY_MEDIA)) return nothing;
+    const status = this._status.dj;
+    return html`<div class="now-dj">
+      <button
+        class="action dj ${status ?? ""}"
+        title="Start the DJ"
+        aria-label="Start the DJ"
+        ?disabled=${status === "busy" || status === "done"}
+        @click=${() => this._act("dj", "play_dj", {})}
+      >
+        ${status === "done" ? icon(ICON.check) : html`<span class="dj-label">DJ</span>`}
+      </button>
+    </div>`;
+  }
+
   private _renderHome(stateObj: StateObj): TemplateResult {
     const attrs = stateObj.attributes;
     const title = typeof attrs.media_title === "string" ? attrs.media_title : "";
@@ -1117,8 +1145,12 @@ export class AurralCard extends LitElement {
       <div class="titles">
         <div class="track">${title || idleText}</div>
         <div class="sub">${title ? sub : ""}</div>
+        ${this._renderNowDj()}
         ${this._renderNowRadio(stateObj)}
       </div>
+      ${this._status.dj === "busy"
+        ? html`<div class="note" role="status">Building a DJ set. Up to two minutes.</div>`
+        : nothing}
       <div class="progress-block">
         <div
           class="progress ${this._supports(FEATURE.SEEK) ? "seekable" : ""}"
@@ -1459,14 +1491,31 @@ export class AurralCard extends LitElement {
       text-align: center;
       min-width: 0;
       position: relative;
-      /* Room on both sides, so the radio button never covers the text and the text stays centred. */
+      /* Room on both sides, so the DJ and radio buttons never cover the text and the text stays centred. */
       padding: 0 60px;
     }
+    .now-dj,
     .now-radio {
       position: absolute;
-      right: 0;
       top: 50%;
       transform: translateY(-50%);
+    }
+    .now-dj {
+      left: 0;
+    }
+    .now-radio {
+      right: 0;
+    }
+    .dj-label {
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    button.busy .dj-label {
+      animation: pulse 1s ease-in-out infinite;
+    }
+    .note {
+      color: var(--secondary-text-color);
+      text-align: center;
     }
     .track {
       font-size: 1.35em;

@@ -191,6 +191,7 @@ The card opens on **Now playing**:
 - **Controls** in one row: shuffle, previous, play or pause, next, repeat.
 - **Volume** as a wide bar.
 - **Start radio**, the tower button beside the title, when the song on is a Library song.
+- **DJ**, the button on the other side of the title, when the card's "Show the DJ button" setting is on. It is off to start with.
 
 **Function buttons** along the bottom switch what the card shows:
 
@@ -201,11 +202,13 @@ The card opens on **Now playing**:
 
 Away from Now playing, a small strip at the top keeps the current song and a play or pause button in view.
 
-The visual editor picks the Aurral media player, sets the library album order, and hides any of the device chips, the volume bar, the Start radio buttons, or the Search, Library, Playlists, and Queue buttons.
+The visual editor picks the Aurral media player, sets the library album order, and hides any of the device chips, the volume bar, the Start radio buttons, or the Search, Library, Playlists, and Queue buttons. It also turns on the DJ button.
 
 **Radio.** Start radio builds a station from a song, an album, or an artist. Aurral picks the songs, from your Library only. A song station opens with the song itself. On a Home Assistant speaker the station asks Aurral for more songs when three or fewer are left, and ends when your Library has nothing new to offer. On an Aurral player the station is one batch of 50 songs. An artist outside your Library works when Aurral has a metadata source for similar artists. The `aurral.play_radio` action does the same from automations.
 
-**DJ.** The `aurral.play_dj` action starts a DJ set on the playback device in use: songs from your Library with a short spoken break ahead of every few. It needs the [DJ plugin](plugins/dj/) installed and turned on in Aurral, which needs Aurral 3.5.0 or newer. The card has no DJ button yet.
+**DJ.** The `aurral.play_dj` action starts a DJ set on the playback device in use: songs from your Library with a short spoken break ahead of every few. It needs the [DJ plugin](plugins/dj/) installed and turned on in Aurral, which needs Aurral 3.5.0 or newer.
+
+The card has a **DJ** button on Now playing, beside the title. Turn it on in the visual editor with "Show the DJ button", or set `show_dj: true` in YAML. It is off to start with, because the card cannot tell whether the plugin is installed. One tap starts a mix built from the account's own plays, on the card's default device when one is set. The button pulses while the plugin builds the set, and the card says so under the title. For a set from a request, use the action:
 
 ```yaml
 action: aurral.play_dj
@@ -287,7 +290,7 @@ Checked only by the automated tests, against a fake Aurral server:
 - Reconnect and backoff, and signing in again after Aurral ends the session.
 - The card, in a headless browser with fake data.
 - Radio: the station request, the queue top-up, and the card buttons. No radio call has run against a real Aurral server.
-- DJ: the request to the plugin, the set order with its breaks, asking for the next set, and the error messages. The request itself was also run by hand against the DJ plugin on an Aurral test lab with a personal API key. No DJ set has played on a real speaker.
+- DJ: the request to the plugin, the set order with its breaks, asking for the next set, the error messages, and the card's DJ button. The request itself was also run by hand against the DJ plugin on an Aurral test lab with a personal API key. No DJ set has played on a real speaker.
 
 ## Layout
 
