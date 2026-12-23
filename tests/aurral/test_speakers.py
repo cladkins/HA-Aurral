@@ -6,6 +6,7 @@ import dataclasses
 from typing import Any
 
 import pytest
+import voluptuous as vol
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -532,6 +533,98 @@ async def test_radio_on_an_aurral_player(hass: HomeAssistant, aurral: FakeAurral
     assert command["type"] == "play_queue"
     assert [t["libraryTrackId"] for t in command["tracks"]] == [119, 500, 501]
     assert command["tracks"][1]["src"] == "/library/file-stream/90/500"
+
+
+async def _dj(hass: HomeAssistant, **data: Any) -> Any:
+    return await hass.services.async_call(DOMAIN, "play_dj", data, blocking=True, return_response=True)
+
+
+async def test_dj_set_plays_with_its_breaks(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    assert await _dj(hass, request="  90s rock ") == {"queued": 6, "breaks": 2, "message": "Aurral DJ: 4 songs, 2 breaks."}
+    assert aurral.dj_requests == [("request", {"page": "home", "values": {"request": "90s rock"}})]
+    assert [t.track_id for t in session.queue] == [711, 600, 601, 712, 602, 603], "the plugin's order is kept"
+    assert "/301/711?" in speaker.urls[-1], "the set opens with its first break"
+    state = hass.states.get(PLAYER)
+    assert state.attributes["media_title"] == "DJ break 1" and state.attributes["media_artist"] == "Aurral DJ"
+    await _call(hass, "media_next_track")
+    assert "/90/600?" in speaker.urls[-1] and hass.states.get(PLAYER).attributes["media_title"] == "Song 600"
+    assert session.station is not None and len(aurral.dj_requests) == 1
+
+
+async def test_dj_asks_for_the_next_set_when_this_one_is_nearly_done(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    await _dj(hass, request="90s rock")
+    for _ in range(2):
+        await _call(hass, "media_next_track")
+    assert len(aurral.dj_requests) == 1, "plenty of the set left, so no request yet"
+    await _call(hass, "media_next_track")
+    await wait_for(lambda: len(session.queue) == 12)
+    assert aurral.dj_requests[1] == aurral.dj_requests[0], "the next set is for the same request"
+    # The second set opens with song 603 again. A set stays whole, so each break still leads its own songs.
+    assert [t.track_id for t in session.queue][6:] == [721, 603, 604, 722, 605, 606]
+
+    # When the plugin stops answering, the music plays on to the end of the queue.
+    aurral.dj_mode = "missing"
+    for _ in range(8):
+        await _call(hass, "media_next_track")
+    await hass.async_block_till_done()
+    assert len(aurral.dj_requests) >= 3 and len(session.queue) == 12
+    assert "/90/606?" in speaker.urls[-1] and session.index == 11
+
+
+async def test_dj_own_mix_and_one_set_only(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    aurral.dj_mode = "junk"
+    assert (await _dj(hass, keep_going=False))["queued"] == 6, "entries that are not tracks are dropped"
+    assert aurral.dj_requests == [("start", {"page": "home"})], "no request means the account's own mix"
+    assert session.station is None
+    for _ in range(5):
+        await _call(hass, "media_next_track")
+    await hass.async_block_till_done()
+    assert len(aurral.dj_requests) == 1 and len(session.queue) == 6
+
+    # Adding a set to the queue keeps what is there.
+    aurral.dj_mode = "ok"
+    await _dj(hass, enqueue="add", keep_going=False)
+    assert len(session.queue) == 12 and session.index == 5
+
+
+async def test_dj_errors(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    await _call(hass, "select_source", source="Kitchen")
+    with pytest.raises(vol.Invalid):
+        await _dj(hass, request="x" * 201)
+    with pytest.raises(ServiceValidationError) as bad:
+        await _dj(hass, request="rock\nand roll")
+    assert bad.value.translation_key == "invalid_input"
+    assert not aurral.dj_requests
+
+    for mode, key in (("missing", "dj_unavailable"), ("broken", "dj_failed"), ("breaks_only", "dj_empty"), ("denied", "not_permitted")):
+        aurral.dj_mode = mode
+        with pytest.raises(HomeAssistantError) as err:
+            await _dj(hass)
+        assert err.value.translation_key == key, mode
+    aurral.dj_mode = "broken"
+    with pytest.raises(HomeAssistantError) as err:
+        await _dj(hass)
+    assert err.value.translation_placeholders == {"message": "DJ: Found no songs to play. Add music to the Library first."}
+    assert not speaker.urls
+
+
+@pytest.mark.live
+async def test_dj_on_an_aurral_player(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    assert (await _dj(hass, request="90s rock"))["breaks"] == 2
+    command = aurral.commands[-1]["command"]
+    assert command["type"] == "play_queue"
+    assert [t["libraryTrackId"] for t in command["tracks"]] == [711, 600, 601, 712, 602, 603]
+    assert command["tracks"][0]["src"] == "/library/file-stream/301/711"
 
 
 OFFICE = "media_player.office"

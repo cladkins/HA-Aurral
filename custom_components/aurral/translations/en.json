@@ -347,6 +347,28 @@
           "description": "What to do with the current queue."
         }
       }
+    },
+    "play_dj": {
+      "name": "Play DJ",
+      "description": "Starts a DJ set on the playback device in use: songs from your Library with a short spoken break ahead of every few. Needs the DJ plugin on your Aurral server. Building a set takes from a few seconds to two minutes.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Aurral account",
+          "description": "Needed only with more than one Aurral account."
+        },
+        "request": {
+          "name": "Request",
+          "description": "What to play, in plain words, such as 90s rock. Leave empty for a mix built from this account's own plays."
+        },
+        "keep_going": {
+          "name": "Keep going",
+          "description": "On a Home Assistant speaker, ask for the next set when this one is nearly done. Turn off to stop after one set."
+        },
+        "enqueue": {
+          "name": "Queue behavior",
+          "description": "What to do with the current queue."
+        }
+      }
     }
   },
   "exceptions": {
@@ -427,6 +449,15 @@
     },
     "radio_empty": {
       "message": "Aurral found no songs in your Library for this station."
+    },
+    "dj_unavailable": {
+      "message": "Aurral has no DJ to ask. Install the DJ plugin on the Aurral server, turn it on, and fill in its settings."
+    },
+    "dj_failed": {
+      "message": "The DJ plugin could not build a set. {message}"
+    },
+    "dj_empty": {
+      "message": "The DJ plugin sent no songs to play."
     }
   },
   "options": {
