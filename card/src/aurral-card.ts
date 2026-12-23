@@ -86,7 +86,7 @@ export interface AurralCardConfig {
   show_library?: boolean;
   show_playlists?: boolean;
   show_radio?: boolean;
-  /** Show the DJ button. Off unless set, because the DJ needs a plugin on the Aurral server. */
+  /** Show the DJ buttons. Off unless set, because the DJ needs a plugin on the Aurral server. */
   show_dj?: boolean;
   /** Card height in pixels outside a Sections dashboard, where the Layout tab sets the size. */
   height?: number;
@@ -782,7 +782,7 @@ export class AurralCard extends LitElement {
   }
 
   /** Ask the DJ for a set. Building one takes from a few seconds to two minutes. */
-  private async _startDj(event?: Event): Promise<void> {
+  private async _startDj(event?: Event, mix = false): Promise<void> {
     event?.preventDefault();
     if (this._djBusy || !this.hass) return;
     this._djBusy = true;
@@ -790,7 +790,8 @@ export class AurralCard extends LitElement {
     try {
       await this._useDefaultDevice(true);
       const data: Record<string, unknown> = {};
-      const request = this._djRequest.trim();
+      // The button on Now playing asks for the mix, whatever the DJ view's box holds.
+      const request = mix ? "" : this._djRequest.trim();
       if (request) data.request = request;
       if (this._entryId) data.config_entry_id = this._entryId;
       await this.hass.callService(DOMAIN, "play_dj", data);
@@ -1130,6 +1131,23 @@ export class AurralCard extends LitElement {
     return button === nothing ? nothing : html`<div class="now-radio">${button}</div>`;
   }
 
+  /** One tap on Now playing starts the DJ's mix. The DJ view takes a request. */
+  private _renderNowDj(): TemplateResult | typeof nothing {
+    if (this._config?.show_dj !== true || !this._supports(FEATURE.PLAY_MEDIA)) return nothing;
+    const busy = this._djBusy;
+    return html`<div class="now-dj">
+      <button
+        class="action dj ${busy ? "busy" : ""}"
+        title="Start the DJ"
+        aria-label="Start the DJ"
+        ?disabled=${busy}
+        @click=${() => this._startDj(undefined, true)}
+      >
+        <span class="dj-label">DJ</span>
+      </button>
+    </div>`;
+  }
+
   private _renderHome(stateObj: StateObj): TemplateResult {
     const attrs = stateObj.attributes;
     const title = typeof attrs.media_title === "string" ? attrs.media_title : "";
@@ -1148,8 +1166,12 @@ export class AurralCard extends LitElement {
       <div class="titles">
         <div class="track">${title || idleText}</div>
         <div class="sub">${title ? sub : ""}</div>
+        ${this._renderNowDj()}
         ${this._renderNowRadio(stateObj)}
       </div>
+      ${this._djBusy
+        ? html`<div class="note" role="status">Building a DJ set. Up to two minutes.</div>`
+        : nothing}
       <div class="progress-block">
         <div
           class="progress ${this._supports(FEATURE.SEEK) ? "seekable" : ""}"
@@ -1524,14 +1546,31 @@ export class AurralCard extends LitElement {
       text-align: center;
       min-width: 0;
       position: relative;
-      /* Room on both sides, so the radio button never covers the text and the text stays centred. */
+      /* Room on both sides, so the DJ and radio buttons never cover the text and the text stays centred. */
       padding: 0 60px;
     }
+    .now-dj,
     .now-radio {
       position: absolute;
-      right: 0;
       top: 50%;
       transform: translateY(-50%);
+    }
+    .now-dj {
+      left: 0;
+    }
+    .now-radio {
+      right: 0;
+    }
+    .dj-label {
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    button.busy .dj-label {
+      animation: pulse 1s ease-in-out infinite;
+    }
+    .note {
+      color: var(--secondary-text-color);
+      text-align: center;
     }
     .track {
       font-size: 1.35em;
