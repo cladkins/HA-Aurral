@@ -198,6 +198,8 @@ const icon = (path: string): TemplateResult =>
   html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d=${path}></path></svg>`;
 
 const EDITOR_TYPE = "aurral-card-editor";
+// How long the card shows why a DJ set has no spoken breaks.
+const DJ_NOTE_MS = 60_000;
 // The card keeps one size while its views change. These are pixels.
 const DEFAULT_HEIGHT = 640;
 const MIN_HEIGHT = 380;
@@ -397,6 +399,9 @@ export class AurralCard extends LitElement {
   @state() private _playlistsLoading = false;
   @state() private _djRequest = "";
   @state() private _djBusy = false;
+  /** What the DJ plugin said about a set that came back without spoken breaks. */
+  @state() private _djNote = "";
+  private _djNoteTimer?: number;
   private _timer?: number;
   private _resize?: ResizeObserver;
   /** The device the user last picked on this card, which overrides the card's default. */
@@ -459,6 +464,7 @@ export class AurralCard extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     window.clearInterval(this._timer);
+    window.clearTimeout(this._djNoteTimer);
     this._resize?.disconnect();
     Object.values(this._images).forEach((url) => URL.revokeObjectURL(url));
     this._images = {};
@@ -787,6 +793,8 @@ export class AurralCard extends LitElement {
     if (this._djBusy || !this.hass) return;
     this._djBusy = true;
     this._error = "";
+    this._djNote = "";
+    window.clearTimeout(this._djNoteTimer);
     try {
       await this._useDefaultDevice(true);
       const data: Record<string, unknown> = {};
@@ -794,7 +802,19 @@ export class AurralCard extends LitElement {
       const request = mix ? "" : this._djRequest.trim();
       if (request) data.request = request;
       if (this._entryId) data.config_entry_id = this._entryId;
-      await this.hass.callService(DOMAIN, "play_dj", data);
+      const result = await this.hass.callWS<{ response?: { breaks?: unknown; message?: unknown } }>({
+        type: "call_service",
+        domain: DOMAIN,
+        service: "play_dj",
+        service_data: data,
+        return_response: true,
+      });
+      // A set without breaks plays as plain music. The plugin's message says why, so show it.
+      const set = result?.response;
+      if (set && set.breaks === 0 && typeof set.message === "string" && set.message) {
+        this._djNote = set.message;
+        this._djNoteTimer = window.setTimeout(() => (this._djNote = ""), DJ_NOTE_MS);
+      }
       // Show the set that just started, unless the user moved on to another view.
       if (this._view === "dj") this._view = "home";
     } catch (err) {
@@ -1171,7 +1191,9 @@ export class AurralCard extends LitElement {
       </div>
       ${this._djBusy
         ? html`<div class="note" role="status">Building a DJ set. Up to two minutes.</div>`
-        : nothing}
+        : this._djNote
+          ? html`<div class="note" role="status">${this._djNote}</div>`
+          : nothing}
       <div class="progress-block">
         <div
           class="progress ${this._supports(FEATURE.SEEK) ? "seekable" : ""}"

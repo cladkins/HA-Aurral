@@ -46,11 +46,14 @@ RESUME_MIN_SECONDS = 5
 # Moving to another speaker this early in a song starts the song over.
 TRANSFER_MIN_SECONDS = 2
 # Some speakers never report the end of a song. They stay "playing" and loop the
-# song or carry on with a queue of their own. Two checks catch that.
+# song or carry on with a queue of their own. Three checks catch that.
 # One: near the end, the speaker reports a position back at the start.
 RESTART_WINDOW_SECONDS = 5
 RESTART_POSITION_SECONDS = 5
-# Two, as a last resort: the song has run this long past its length.
+# Two: near the end, a speaker that named our stream as what it plays names
+# something else. Music Assistant does this when its own autoplay picks a song.
+STREAM_MARK = "/api/aurral/stream"
+# Three, as a last resort: the song has run this long past its length.
 OVERRUN_SECONDS = 10
 # A radio queue asks for more songs when this few are left, counting the current one.
 RADIO_REFILL_AT = 3
@@ -159,6 +162,8 @@ class SpeakerSession:
         self._carry_counted = False
         self._end_timer: CALLBACK_TYPE | None = None
         self._position_stamp: Any = None
+        # True once the speaker has named our stream as what it plays, for the current song.
+        self._named_ours = False
         self.station: Callable[[list[int]], Awaitable[list[QueueTrack]]] | None = None
         self._refilling = False
 
@@ -450,6 +455,7 @@ class SpeakerSession:
         self._played = 0.0
         self._counted = False
         self._position_stamp = None
+        self._named_ours = False
         self._disarm_end_timer()
 
     @property
@@ -504,6 +510,24 @@ class SpeakerSession:
         if not fresh or first or duration is None or isinstance(position, bool) or not isinstance(position, (int, float)):
             return False
         return position < RESTART_POSITION_SECONDS and self.elapsed >= duration - RESTART_WINDOW_SECONDS
+
+    def _plays_its_own(self, state: State) -> bool:
+        """True when a speaker that named our stream now names something else as what it plays.
+
+        Only a speaker that reports our stream address back is judged this way. Many
+        speakers report no content ID, or one of their own for every stream.
+        """
+        content = state.attributes.get(ATTR_MEDIA_CONTENT_ID)
+        if not isinstance(content, str) or not content:
+            return False
+        if STREAM_MARK in content:
+            self._named_ours = True
+            return False
+        return self._named_ours
+
+    def _near_end(self) -> bool:
+        duration = self.duration
+        return duration is not None and self.elapsed >= duration - END_MARGIN_SECONDS
 
     def _signed(self, path: str) -> str:
         try:
@@ -672,6 +696,7 @@ class SpeakerSession:
             return
         now = time.monotonic()
         if new.state in ("playing", "buffering"):
+            its_own = self._plays_its_own(new)
             if new.state == "playing":
                 self._started = True
                 if self._playing_since is None:
@@ -680,8 +705,9 @@ class SpeakerSession:
                     # The speaker has the stream now, so it can take the seek.
                     position, self._seek_to = self._seek_to, 0.0
                     self.hass.async_create_task(self._resume(position), eager_start=False)
-                elif now >= self._grace_until and self._restarted(new):
-                    # Still "playing", but back at the start: the song ended without an idle.
+                elif now >= self._grace_until and (self._restarted(new) or (its_own and self._near_end())):
+                    # Still "playing", but back at the start or on a song of the speaker's
+                    # own choosing: our song ended without an idle.
                     self._count_play_if_due(ended=True)
                     self.hass.async_create_task(self._advance(), eager_start=False)
                     self._on_update()
