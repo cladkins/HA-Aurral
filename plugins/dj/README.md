@@ -46,6 +46,7 @@ To install by hand, copy this folder into the `plugins` folder of Aurral's data 
 | Speech server address | An OpenAI-compatible speech address that ends in `/v1`, like `http://192.168.1.10:8880/v1` for Kokoro-FastAPI. |
 | Speech model | Empty means `kokoro`. |
 | Voice | Empty means `af_bella`. |
+| Voice volume | A percent, 50 to 400. Empty means the server's own level. Try 200 if the DJ is quieter than the music. |
 | Speech server key | Only for a server that needs one. |
 | DJ name | The name the DJ uses on air. Empty means `Aurral DJ`. Breaks show under this artist in the Library. |
 | How the DJ talks | A few words on tone, such as `Warm, brief, a little dry`. |
@@ -64,6 +65,7 @@ Each listener also has one setting of their own under **Settings > My plugins**:
 - **When a server is down, the music still plays.** With the LLM down, the DJ reads plain lines such as "Up next, Song by Artist". With the speech server down, the set plays without breaks.
 - **It acts as an admin and as the listener.** The admin key is used for the Library scan only. Everything else runs as the listener who pressed the button: reading their plays, picking songs, and setting their taste exclusions.
 - **Song titles go to your LLM, and break text goes to your speech server.** So does the listener's request and the name they chose. Use servers you trust.
+- **Voice volume needs a server that supports it.** The plugin sends it as `volume_multiplier`, a Kokoro-FastAPI field. Another speech server may ignore it or refuse the request, and then the set plays without breaks. Leave it empty there. A high value can distort the voice. A change applies to new sets only.
 - **Requests are loose.** The LLM suggests artists and genres, and Aurral matches them against what the Library has. A request the Library cannot match plays the listener's own mix, and the message says so.
 - **Home Assistant speakers.** The set starts in the Aurral player of the listener who pressed the button. To start a set on a Home Assistant speaker, use the Home Assistant integration in this repository: its `aurral.play_dj` action, or the DJ button on its dashboard card.
 

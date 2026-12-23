@@ -1,7 +1,7 @@
 {
   "id": "dj",
   "name": "DJ",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "api": 2,
   "requires": ["pages", "homePages", "userAccess", "actionResults", "actionForms", "personalSettings"],
   "description": "A spoken host for your Library. Picks a set of songs from your plays or from what you ask for, and plays a short voice break ahead of every few songs.",
@@ -59,6 +59,14 @@
       "required": false,
       "placeholder": "af_bella",
       "help": "A voice your speech server has. Leave blank for af_bella."
+    },
+    {
+      "key": "speechVolume",
+      "label": "Voice volume",
+      "type": "number",
+      "required": false,
+      "placeholder": "100",
+      "help": "A percent, from 50 to 400. Try 200 if the DJ is quieter than the music. Works with Kokoro-FastAPI. Leave empty for the server's own level."
     },
     {
       "key": "speechKey",

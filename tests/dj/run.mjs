@@ -396,6 +396,24 @@ for (const mode of ["down", "html"]) {
   console.log("ok  the page has the request form and the listener's last set");
 }
 
+// ---------------------------------------------------------------- voice volume
+
+for (const [value, sent] of [
+  [undefined, undefined],
+  ["", undefined],
+  ["loud", undefined],
+  [200, 2],
+  ["150", 1.5],
+  [5, 0.5],
+  [9000, 4],
+]) {
+  speech.spoken = [];
+  await quietly(() => plugin.actions.start(input({ settings: { ...settings, speechVolume: value } })));
+  assert.ok(speech.spoken.length > 0);
+  assert.ok(speech.spoken.every((call) => call.volume_multiplier === sent), `voice volume ${value} sends ${sent}`);
+}
+console.log("ok  voice volume: sent only when set, and kept from 50 to 400 percent");
+
 // ---------------------------------------------------------------- the settings test
 
 {
