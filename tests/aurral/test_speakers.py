@@ -767,6 +767,52 @@ async def test_a_speaker_that_stays_playing_still_advances(hass: HomeAssistant, 
     await wait_for(lambda: any(kind == "play-events" for kind, _ in aurral.play_events))
 
 
+def _report_content(speaker: FakeSpeaker, content_id: str) -> None:
+    speaker._attr_media_content_id = content_id
+    speaker.async_write_ha_state()
+
+
+async def test_a_speaker_that_plays_a_song_of_its_own_hands_back_at_once(
+    hass: HomeAssistant, aurral: FakeAurral, rig: Any
+) -> None:
+    """Music Assistant's autoplay starts its own pick when our song ends, and reports no position."""
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    speaker.set(MediaPlayerState.PLAYING)
+    await hass.async_block_till_done()
+    session._grace_until = 0
+
+    # A content ID of the speaker's own, before it has ever named our stream, proves nothing.
+    session._played, session._playing_since = 189.0, None
+    _report_content(speaker, "library://track/9100")
+    await hass.async_block_till_done()
+    assert session.index == 0 and len(speaker.urls) == 1
+
+    # The speaker names our stream, the way Music Assistant wraps it.
+    session._played = 0.0
+    _report_content(speaker, f"builtin://track/{speaker.urls[-1]}")
+    await hass.async_block_till_done()
+    assert session._named_ours and session.index == 0
+
+    # Something else mid-song is not the end of our song.
+    session._played = 60.0
+    _report_content(speaker, "library://track/9100")
+    await hass.async_block_till_done()
+    assert session.index == 0 and len(speaker.urls) == 1
+
+    # Near the end it is. The next song starts without waiting for the overrun timer.
+    _report_content(speaker, f"builtin://track/{speaker.urls[-1]}")
+    session._played = 189.0
+    _report_content(speaker, "spotify://track/7dL2kSVsBelmkQHbkNkx1l")
+    await wait_for(lambda: len(speaker.urls) == 2)
+    assert session.index == 1 and "/57/120?" in speaker.urls[-1]
+    assert not session._named_ours, "the next song starts with a clean slate"
+    assert hass.states.get(PLAYER).attributes["media_title"] == "So Cool"
+    await wait_for(lambda: any(kind == "play-events" for kind, _ in aurral.play_events))
+
+
 async def test_a_silent_overrun_advances_as_a_last_resort(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
     entry, speaker = rig
     session = _session(entry)
