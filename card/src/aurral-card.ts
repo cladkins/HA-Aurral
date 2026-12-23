@@ -7,7 +7,7 @@ export const CARD_VERSION = __CARD_VERSION__;
 
 const CARD_TYPE = "aurral-card";
 
-type View = "home" | "search" | "library" | "playlists" | "queue";
+type View = "home" | "search" | "library" | "playlists" | "dj" | "queue";
 const DOMAIN = "aurral";
 
 const FEATURE = {
@@ -24,6 +24,7 @@ const FEATURE = {
 } as const;
 
 const ICON = {
+  dj: "M9,5A4,4 0 0,1 13,9A4,4 0 0,1 9,13A4,4 0 0,1 5,9A4,4 0 0,1 9,5M9,15C11.67,15 17,16.34 17,19V21H1V19C1,16.34 6.33,15 9,15M16.76,5.36C18.78,7.56 18.78,10.61 16.76,12.63L15.08,10.94C15.92,9.76 15.92,8.23 15.08,7.05L16.76,5.36M20.07,2C24,6.05 23.97,12.11 20.07,16L18.44,14.37C21.21,11.19 21.21,6.65 18.44,3.63L20.07,2Z",
   radio:
     "M12,10A2,2 0 0,1 14,12C14,12.5 13.82,12.94 13.53,13.29L16.7,22H14.57L12,14.93L9.43,22H7.3L10.47,13.29C10.18,12.94 10,12.5 10,12A2,2 0 0,1 12,10M12,8A4,4 0 0,0 8,12C8,12.5 8.1,13 8.28,13.46L7.4,15.86C6.53,14.81 6,13.47 6,12A6,6 0 0,1 12,6A6,6 0 0,1 18,12C18,13.47 17.47,14.81 16.6,15.86L15.72,13.46C15.9,13 16,12.5 16,12A4,4 0 0,0 12,8M12,4A8,8 0 0,0 4,12C4,14.36 5,16.5 6.64,17.94L5.92,19.94C3.54,18.11 2,15.23 2,12A10,10 0 0,1 12,2A10,10 0 0,1 22,12C22,15.23 20.46,18.11 18.08,19.94L17.36,17.94C19,16.5 20,14.36 20,12A8,8 0 0,0 12,4Z",
   play: "M8,5.14V19.14L19,12.14L8,5.14Z",
@@ -85,6 +86,8 @@ export interface AurralCardConfig {
   show_library?: boolean;
   show_playlists?: boolean;
   show_radio?: boolean;
+  /** Show the DJ button. Off unless set, because the DJ needs a plugin on the Aurral server. */
+  show_dj?: boolean;
   /** Card height in pixels outside a Sections dashboard, where the Layout tab sets the size. */
   height?: number;
   library_sort?: "default" | "played" | "plays" | "released" | "random";
@@ -212,6 +215,7 @@ const EDITOR_DEFAULTS = {
   show_library: true,
   show_playlists: true,
   show_radio: true,
+  show_dj: false,
 };
 
 const EDITOR_LABELS: Record<string, string> = {
@@ -226,6 +230,7 @@ const EDITOR_LABELS: Record<string, string> = {
   show_library: "Show the Library button",
   show_playlists: "Show the Playlists button",
   show_radio: "Show the Start radio buttons",
+  show_dj: "Show the DJ button",
   height: "Card height (optional)",
   library_sort: "Library album order",
 };
@@ -275,6 +280,7 @@ export const editorSchema = (offered: string[], config: Partial<AurralCardConfig
     { name: "show_library", selector: { boolean: {} } },
     { name: "show_playlists", selector: { boolean: {} } },
     { name: "show_radio", selector: { boolean: {} } },
+    { name: "show_dj", selector: { boolean: {} } },
     { name: "height", selector: { number: { min: MIN_HEIGHT, max: MAX_HEIGHT, step: 10, mode: "box", unit_of_measurement: "px" } } },
     {
       name: "library_sort",
@@ -352,6 +358,7 @@ export class AurralCardEditor extends LitElement {
     const helpers: Record<string, string> = {
       devices: `Tick the devices this card shows as chips. Leave all unticked to show every device.${help}`,
       default_device: `Music started from this card goes to this device. Pick "No default" to keep the device in use.${help}`,
+      show_dj: "Songs from your Library with a short spoken break ahead of every few. Needs the DJ plugin installed and turned on in Aurral 3.5.0 or newer.",
       height: `The card keeps this height in every view. Leave empty for ${DEFAULT_HEIGHT} px. On a Sections dashboard this is ignored. Set the size on the Layout tab there.`,
     };
     return html`<ha-form
@@ -388,6 +395,8 @@ export class AurralCard extends LitElement {
   private _libraryPage = 0;
   @state() private _playlists?: PlaylistRow[];
   @state() private _playlistsLoading = false;
+  @state() private _djRequest = "";
+  @state() private _djBusy = false;
   private _timer?: number;
   private _resize?: ResizeObserver;
   /** The device the user last picked on this card, which overrides the card's default. */
@@ -769,6 +778,28 @@ export class AurralCard extends LitElement {
     } catch (err) {
       this._status = { ...this._status, [key]: "error" };
       this._error = this._message(err);
+    }
+  }
+
+  /** Ask the DJ for a set. Building one takes from a few seconds to two minutes. */
+  private async _startDj(event?: Event): Promise<void> {
+    event?.preventDefault();
+    if (this._djBusy || !this.hass) return;
+    this._djBusy = true;
+    this._error = "";
+    try {
+      await this._useDefaultDevice(true);
+      const data: Record<string, unknown> = {};
+      const request = this._djRequest.trim();
+      if (request) data.request = request;
+      if (this._entryId) data.config_entry_id = this._entryId;
+      await this.hass.callService(DOMAIN, "play_dj", data);
+      // Show the set that just started, unless the user moved on to another view.
+      if (this._view === "dj") this._view = "home";
+    } catch (err) {
+      this._error = this._message(err);
+    } finally {
+      this._djBusy = false;
     }
   }
 
@@ -1213,6 +1244,37 @@ export class AurralCard extends LitElement {
       ${this._searching ? html`<div class="empty">Searching…</div>` : this._renderResults()}`;
   }
 
+  private _renderDj(): TemplateResult {
+    const busy = this._djBusy;
+    return html`<form class="search" @submit=${this._startDj}>
+        <input
+          type="text"
+          enterkeyhint="go"
+          autocomplete="off"
+          placeholder="What to play, such as 90s rock"
+          aria-label="DJ request"
+          maxlength="200"
+          .value=${this._djRequest}
+          ?disabled=${busy}
+          @input=${(event: Event) => (this._djRequest = (event.target as HTMLInputElement).value)}
+        />
+        <button
+          type="submit"
+          class="primary ${busy ? "busy" : ""}"
+          title="Start the DJ"
+          aria-label="Start the DJ"
+          ?disabled=${busy || !this._supports(FEATURE.PLAY_MEDIA)}
+        >
+          ${icon(ICON.dj)}
+        </button>
+      </form>
+      <div class="empty" role="status">
+        ${busy
+          ? "The DJ is putting a set together. This takes up to two minutes."
+          : "Songs from your Library with a short spoken break ahead of every few. Leave the box empty for a mix built from your own plays."}
+      </div>`;
+  }
+
   private _tabs(): Array<{ view: View; label: string; path: string }> {
     const config = this._config!;
     const tabs: Array<{ view: View; label: string; path: string; show: boolean }> = [
@@ -1220,6 +1282,7 @@ export class AurralCard extends LitElement {
       { view: "search", label: "Search", path: ICON.search, show: config.show_search !== false },
       { view: "library", label: "Library", path: ICON.album, show: config.show_library !== false },
       { view: "playlists", label: "Playlists", path: ICON.queueList, show: config.show_playlists !== false },
+      { view: "dj", label: "DJ", path: ICON.dj, show: config.show_dj === true },
       { view: "queue", label: "Queue", path: ICON.playlistPlay, show: config.show_queue !== false },
     ];
     return tabs.filter((tab) => tab.show);
@@ -1233,6 +1296,8 @@ export class AurralCard extends LitElement {
         return this._renderLibrary();
       case "playlists":
         return this._renderPlaylists();
+      case "dj":
+        return this._renderDj();
       case "queue":
         return this._renderQueue();
       default:

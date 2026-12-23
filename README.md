@@ -197,15 +197,16 @@ The card opens on **Now playing**:
 - **Search.** Finds songs, albums, and playlists. Playlists match by name or by owner and get Play and Shuffle. Songs and albums in the library get Play and Add to queue. Library songs and albums also get Start radio. Artists show as their own rows with Start radio. Other songs and albums get Add to library, which asks Aurral to download them. An album needs MusicBrainz IDs in the search result to be added, so a few albums show no button.
 - **Library.** Albums by cover. Tap a cover to play the album.
 - **Playlists.** Play or shuffle a playlist.
+- **DJ.** Off until you turn on **Show the DJ button** in the visual editor, or set `show_dj: true`. Type what you want to hear, such as 90s rock, or leave the box empty for a mix built from your own plays. Press the button and the DJ builds a set, which takes from a few seconds to two minutes. The set starts on this card's default playback device, or on the device in use when the card has no default. It needs the DJ plugin, described under DJ below.
 - **Queue.** What plays next. Tap a song's play button to jump to it, or the cross to remove it. With no device chosen, it shows Aurral's saved queue, read-only. Long queues show 100 songs around the current one.
 
 Away from Now playing, a small strip at the top keeps the current song and a play or pause button in view.
 
-The visual editor picks the Aurral media player, sets the library album order, and hides any of the device chips, the volume bar, the Start radio buttons, or the Search, Library, Playlists, and Queue buttons.
+The visual editor picks the Aurral media player, sets the library album order, and hides any of the device chips, the volume bar, the Start radio buttons, or the Search, Library, Playlists, and Queue buttons. It also turns on the DJ button.
 
 **Radio.** Start radio builds a station from a song, an album, or an artist. Aurral picks the songs, from your Library only. A song station opens with the song itself. On a Home Assistant speaker the station asks Aurral for more songs when three or fewer are left, and ends when your Library has nothing new to offer. On an Aurral player the station is one batch of 50 songs. An artist outside your Library works when Aurral has a metadata source for similar artists. The `aurral.play_radio` action does the same from automations.
 
-**DJ.** The `aurral.play_dj` action starts a DJ set on the playback device in use: songs from your Library with a short spoken break ahead of every few. It needs the [DJ plugin](plugins/dj/) installed and turned on in Aurral, which needs Aurral 3.5.0 or newer. The card has no DJ button yet.
+**DJ.** The `aurral.play_dj` action starts a DJ set on the playback device in use: songs from your Library with a short spoken break ahead of every few. It needs the [DJ plugin](plugins/dj/) installed and turned on in Aurral, which needs Aurral 3.5.0 or newer. The card's DJ button does the same.
 
 ```yaml
 action: aurral.play_dj
