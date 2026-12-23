@@ -4,7 +4,7 @@ An [Aurral](https://github.com/lklynet/aurral) plugin that hosts your Library li
 
 > **Not affiliated with Aurral.** This plugin is an independent community project. The Aurral project and its maintainers did not make it and do not endorse or support it. Report problems in [this repository](https://github.com/cladkins/HA-Aurral/issues), not to Aurral.
 
-> **Early draft, and it needs a newer Aurral than the current release.** The plugin uses listener access, action results, and plugin pages. Aurral 3.4.1 has none of them. They are in the 3.4.2 nightly builds. On 3.4.1 Aurral lists the plugin as "Needs plugin API 2" and leaves your other plugins alone.
+> **Early draft. Needs Aurral 3.5.0 or newer.** The plugin uses listener access, action results, and plugin pages, which arrived in Aurral 3.5.0. Aurral 3.4.1 lists the plugin as one it can't load and leaves your other plugins alone.
 
 ## What it does
 
@@ -20,7 +20,7 @@ Every song comes from your Library. The plugin downloads nothing and plays no pr
 
 ## What you need
 
-- Aurral with plugin API 2 (3.4.2 nightly or newer).
+- Aurral 3.5.0 or newer.
 - An OpenAI-compatible LLM server. [Ollama](https://ollama.com) works: use its address with `/v1` on the end.
 - An OpenAI-compatible speech server that can return MP3. [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) works.
 
@@ -76,7 +76,7 @@ Each listener also has one setting of their own under **Settings > My plugins**:
 
 | What | How it was tested |
 | --- | --- |
-| Building a set, filing breaks, scanning, the DJ page, taste exclusions, a regular non-admin listener | Live, on an Aurral 3.4.2 nightly test lab with a 2,029 track Library |
+| Building a set, filing breaks, scanning, the DJ page, taste exclusions, a regular non-admin listener | Live, on a test lab running the Aurral build from the day before 3.5.0, with a 2,029 track Library. Aurral 3.5.2 has the same plugin code as that build |
 | The LLM and the speech server | Stand-in servers only. Not yet run against a real Ollama or Kokoro-FastAPI |
 | The Aurral web player playing a set | Not yet. The lab checked the answer Aurral sends to the player, not the sound |
 | The daily cleanup | Unit tests, plus a live check that a quick scan drops deleted breaks |

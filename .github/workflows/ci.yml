@@ -44,6 +44,9 @@ jobs:
       - name: Check plugin manifests and exports
         run: node tests/check-plugins.mjs
 
+      - name: Build the plugins zip that releases attach
+        run: .github/scripts/package-plugins.sh dist/aurral-plugins.zip
+
       - name: Run plugin tests
         run: |
           for file in tests/*/run.mjs; do

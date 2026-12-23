@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+# Attaching the plugins zip to the release is the only write this workflow makes.
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  plugins-zip:
+    name: Attach the Aurral plugins zip
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the released code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Check the plugins
+        run: |
+          for file in plugins/*/index.js; do
+            node --check "$file"
+          done
+          node tests/check-plugins.mjs
+
+      - name: Build the plugins zip
+        run: .github/scripts/package-plugins.sh dist/aurral-plugins.zip
+
+      # Aurral reads the first .zip on the latest release. Until this step is
+      # done, about a minute after publishing, Aurral still sees the whole repository.
+      - name: Attach the zip to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/aurral-plugins.zip --clobber
