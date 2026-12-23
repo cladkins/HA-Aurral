@@ -207,7 +207,7 @@ The visual editor picks the Aurral media player, sets the library album order, a
 
 **Radio.** Start radio builds a station from a song, an album, or an artist. Aurral picks the songs, from your Library only. A song station opens with the song itself. On a Home Assistant speaker the station asks Aurral for more songs when three or fewer are left, and ends when your Library has nothing new to offer. On an Aurral player the station is one batch of 50 songs. An artist outside your Library works when Aurral has a metadata source for similar artists. The `aurral.play_radio` action does the same from automations.
 
-**DJ.** The `aurral.play_dj` action starts a DJ set on the playback device in use: songs from your Library with a short spoken break ahead of every few. It needs the [DJ plugin](plugins/dj/) installed and turned on in Aurral, which needs Aurral 3.5.0 or newer. The card's DJ buttons do the same: the round button on Now playing starts the mix with one tap, and the DJ function button takes a request. Both show a busy state while the plugin builds the set.
+**DJ.** The `aurral.play_dj` action starts a DJ set on the playback device in use: songs from your Library with a short spoken break ahead of every few. It needs the [DJ plugin](plugins/dj/) installed and turned on in Aurral, which needs Aurral 3.5.0 or newer. The card's DJ buttons do the same: the round button on Now playing starts the mix with one tap, and the DJ function button takes a request. Both show a busy state while the plugin builds the set. When a set comes back without spoken breaks, Now playing shows the plugin's message for a minute, such as which server took too long.
 
 ```yaml
 action: aurral.play_dj
@@ -258,7 +258,7 @@ Browsers and wall tablet apps keep copies of dashboard files. After an update, t
 ### Known limits
 
 - **Speaker playback is one track at a time.** Home Assistant starts each track when the last one ends, so there is a short gap between tracks and no crossfade.
-- **Track end is detected from the speaker's state.** A speaker that reports its state late or wrongly can skip late or stop at the end of a track. Some speakers, Music Assistant players among them, stay "playing" at the end of a song. The integration then moves on when the speaker reports a position back at the start, or 10 seconds after the song's length as a last resort. Each play request also asks a speaker with its own queue to replace that queue. Stopping a speaker from its own app mid-track stops the queue and keeps it. Press Play to start that track again.
+- **Track end is detected from the speaker's state.** A speaker that reports its state late or wrongly can skip late or stop at the end of a track. Some speakers, Music Assistant players among them, stay "playing" at the end of a song. The integration then moves on when the speaker reports a position back at the start, when a speaker that named the Aurral stream as its content names a song of its own instead, or 10 seconds after the song's length as a last resort. Music Assistant's "Don't stop the music" (Autoplay) starts such a song at the end of each track. Turn it off for speakers Aurral plays on, or you hear a moment of that song before the next Aurral track. Each play request also asks a speaker with its own queue to replace that queue. Stopping a speaker from its own app mid-track stops the queue and keeps it. Press Play to start that track again.
 - **Repeat is offered on speakers only.** Open Aurral players offer shuffle. Aurral's player channel has no way to set a repeat mode directly.
 - **A signed stream address works for 12 hours** for anyone on your network who sees it. It covers one track.
 - **Open Aurral players are one account.** The integration sees only Aurral players signed in to the account it uses. Tablets signed in to a different Aurral account are invisible to it.
@@ -289,7 +289,7 @@ Checked only by the automated tests, against a fake Aurral server:
 - Reconnect and backoff, and signing in again after Aurral ends the session.
 - The card, in a headless browser with fake data.
 - Radio: the station request, the queue top-up, and the card buttons. No radio call has run against a real Aurral server.
-- DJ: the request to the plugin, the set order with its breaks, asking for the next set, the error messages, and the card's DJ button. The request itself was also run by hand against the DJ plugin on an Aurral test lab with a personal API key. No DJ set has played on a real speaker.
+- DJ: the request to the plugin, the set order with its breaks, asking for the next set, the error messages, the card's DJ button, and the card's note for a set without breaks. The request itself was also run by hand against the DJ plugin on an Aurral test lab with a personal API key. No DJ set has played on a real speaker.
 
 ## Layout
 
