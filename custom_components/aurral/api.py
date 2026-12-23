@@ -44,6 +44,10 @@ STREAM_FORMATS = ("original", "mp3", "flac")
 # Album page orders from the documented app contract.
 ALBUM_SORTS = ("default", "played", "plays", "released", "random")
 STREAM_TIMEOUT = aiohttp.ClientTimeout(total=None, connect=20, sock_read=60)
+# The DJ plugin builds a whole set in one request. Aurral gives a plugin two minutes for that.
+DJ_TIMEOUT = aiohttp.ClientTimeout(total=150, connect=20)
+DJ_PLUGIN_ID = "dj"
+DJ_REQUEST_MAX = 200
 
 
 def library_stream_path(album_id: Any, track_id: Any) -> str:
@@ -207,6 +211,7 @@ class AurralClient:
         bearer: str | None = None,
         use_key: bool = True,
         ok: tuple[int, ...] = (200,),
+        timeout: aiohttp.ClientTimeout = REQUEST_TIMEOUT,
     ) -> Any:
         if self.read_only and method != "GET":
             raise AurralPermissionError("This client is read-only")
@@ -222,7 +227,7 @@ class AurralClient:
                 params=params,
                 json=json,
                 headers=headers,
-                timeout=REQUEST_TIMEOUT,
+                timeout=timeout,
                 allow_redirects=False,
             ) as resp:
                 try:
@@ -289,6 +294,26 @@ class AurralClient:
         body = await self._request("POST", "/api/library/radio", json=seed)
         items = body.get("tracks") if isinstance(body, dict) else None
         return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+    async def dj_set(self, request: Any = None) -> dict[str, Any]:
+        """Have the DJ plugin build a set: Library songs with a spoken break ahead of every few.
+
+        With a request such as "90s rock" the plugin picks songs to match. Without
+        one it builds a mix from this account's own plays.
+        """
+        text = clean_text(request)
+        if text and len(text) > DJ_REQUEST_MAX:
+            raise InvalidInput("invalid_text")
+        payload: dict[str, Any] = {"page": "home"}
+        if text:
+            payload["values"] = {"request": text}
+        body = await self._request(
+            "POST",
+            f"/api/plugins/{DJ_PLUGIN_ID}/actions/{'request' if text else 'start'}",
+            json=payload,
+            timeout=DJ_TIMEOUT,
+        )
+        return body if isinstance(body, dict) else {}
 
     async def me(self) -> dict[str, Any]:
         """Return the user the API key belongs to."""

@@ -103,6 +103,9 @@ class FakeAurral:
         self.radio_requests: list[dict[str, Any]] = []
         self.radio_pool = 8
         self.radio_junk: list[Any] = []
+        self.dj_requests: list[tuple[str, Any]] = []
+        self.dj_mode = "ok"
+        self.dj_sets = 0
         self.play_events: list[tuple[str, dict[str, Any]]] = []
         self.app = web.Application(middlewares=[self._record])
         add = self.app.router.add_route
@@ -125,6 +128,7 @@ class FakeAurral:
         add("POST", "/api/play-events", self.play_event)
         add("POST", "/api/play-events/now-playing", self.play_event)
         add("POST", "/api/library/radio", self.radio)
+        add("POST", "/api/plugins/dj/actions/{action}", self.dj_action)
         add("GET", "/api/playlists/status", self.playlist_status)
         add("GET", "/api/playlists/jobs/{playlist_id}", self.playlist_jobs)
         add("GET", "/api/playlists/stream/{job_id}", self.playlist_stream)
@@ -155,6 +159,47 @@ class FakeAurral:
             return self._deny()
         visible = [p for p in PLAYLISTS if self._can_see(request, p["id"])]
         return web.json_response({"flows": [], "staticPlaylists": visible})
+
+    async def dj_action(self, request: web.Request) -> web.Response:
+        """The DJ plugin: a set of four songs in two groups, a spoken break ahead of each group.
+
+        Every set has new breaks. Its first song is the last song of the set
+        before, the way a real DJ can come back to a song.
+        """
+        if not self._authed(request):
+            return self._deny()
+        action = request.match_info["action"]
+        self.dj_requests.append((action, await request.json()))
+        if self.dj_mode == "missing" or action not in ("start", "request"):
+            return web.json_response({"error": "Plugin action not found"}, status=404)
+        if self.dj_mode == "broken":
+            return web.json_response({"error": "DJ: Found no songs to play. Add music to the Library first."}, status=502)
+        if self.dj_mode == "denied":
+            return web.json_response({"error": "Only admins can run this action"}, status=403)
+        self.dj_sets += 1
+        number = self.dj_sets
+        album_id = 300 + number
+
+        def spoken(index: int) -> dict[str, Any]:
+            track_id = 700 + number * 10 + index
+            return {"id": str(track_id), "title": f"DJ break {index}", "artist": "Aurral DJ", "album": f"DJ set test{number:04d}",
+                    "durationMs": 4000, "libraryTrackId": track_id, "libraryAlbumId": album_id,
+                    "streamPath": f"/library/stream/{album_id}/{track_id}"}
+
+        def song(track_id: int) -> dict[str, Any]:
+            return {"id": str(track_id), "title": f"Song {track_id}", "artist": "Set Band", "album": "Mixed", "durationMs": 180000,
+                    "libraryTrackId": track_id, "libraryAlbumId": 90, "streamPath": f"/library/stream/90/{track_id}"}
+
+        first = 600 + (number - 1) * 3
+        tracks: list[Any] = [spoken(1), song(first), song(first + 1), spoken(2), song(first + 2), song(first + 3)]
+        if self.dj_mode == "breaks_only":
+            tracks = [spoken(1), spoken(2)]
+        if self.dj_mode == "junk":
+            tracks = [None, "x", {"libraryTrackId": "../1", "libraryAlbumId": 90}, *tracks]
+        return web.json_response({
+            "message": "Aurral DJ: 4 songs, 2 breaks.",
+            "playback": {"mode": "play", "label": "Aurral DJ", "tracks": tracks, "totalTracks": len(tracks), "unavailableTracks": 0},
+        })
 
     async def radio(self, request: web.Request) -> web.Response:
         """A station of made-up Library songs. Honors exclude and limit, and can run dry."""

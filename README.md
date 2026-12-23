@@ -171,7 +171,7 @@ Playing them:
 
 - **Media player.** Title, artist, album, artwork, position, and state of the Aurral player it follows, with play, pause, next, previous, seek, volume, mute, and shuffle. Pick which open Aurral player to follow with the source selector. The media browser lists library albums, and media search finds library tracks and albums.
 - **Sensors.** Active downloads, queue length, and playlists.
-- **Actions.** `aurral.search`, `aurral.add_track`, `aurral.add_album`, `aurral.browse_albums`, `aurral.browse_playlists`, `aurral.play_playlist`, `aurral.play_radio`, `aurral.play_track`, `aurral.play_album`, `aurral.get_queue`, `aurral.queue_jump`, and `aurral.queue_remove`.
+- **Actions.** `aurral.search`, `aurral.add_track`, `aurral.add_album`, `aurral.browse_albums`, `aurral.browse_playlists`, `aurral.play_playlist`, `aurral.play_radio`, `aurral.play_dj`, `aurral.play_track`, `aurral.play_album`, `aurral.get_queue`, `aurral.queue_jump`, and `aurral.queue_remove`.
 - **Diagnostics.** Download them from the integration page. The address, API key, and password are redacted.
 
 ### Dashboard card
@@ -204,6 +204,20 @@ Away from Now playing, a small strip at the top keeps the current song and a pla
 The visual editor picks the Aurral media player, sets the library album order, and hides any of the device chips, the volume bar, the Start radio buttons, or the Search, Library, Playlists, and Queue buttons.
 
 **Radio.** Start radio builds a station from a song, an album, or an artist. Aurral picks the songs, from your Library only. A song station opens with the song itself. On a Home Assistant speaker the station asks Aurral for more songs when three or fewer are left, and ends when your Library has nothing new to offer. On an Aurral player the station is one batch of 50 songs. An artist outside your Library works when Aurral has a metadata source for similar artists. The `aurral.play_radio` action does the same from automations.
+
+**DJ.** The `aurral.play_dj` action starts a DJ set on the playback device in use: songs from your Library with a short spoken break ahead of every few. It needs the [DJ plugin](plugins/dj/) installed and turned on in Aurral, which needs Aurral 3.5.0 or newer. The card has no DJ button yet.
+
+```yaml
+action: aurral.play_dj
+data:
+  request: 90s rock
+```
+
+- Leave `request` out for a mix built from the Aurral account's own plays. With one account for the whole house, that is the house's plays.
+- Building a set takes from a few seconds to two minutes, and the action waits for it. In a voice script, start it from a script called with `script.turn_on`, which does not wait.
+- On a Home Assistant speaker the DJ keeps going: with three or fewer tracks left, the integration asks the plugin for the next set. Set `keep_going: false` to stop after one set. On an Aurral player it is one set.
+- Each new set costs one LLM call and a few speech calls on your own servers. Sets are asked for only while music plays.
+- The breaks are tracks in the queue. Skip one like any song.
 
 **Card size.** The card keeps one size while you move between Now playing, Search, Library, Playlists, and Queue. Long lists scroll inside the card.
 
@@ -273,6 +287,7 @@ Checked only by the automated tests, against a fake Aurral server:
 - Reconnect and backoff, and signing in again after Aurral ends the session.
 - The card, in a headless browser with fake data.
 - Radio: the station request, the queue top-up, and the card buttons. No radio call has run against a real Aurral server.
+- DJ: the request to the plugin, the set order with its breaks, asking for the next set, and the error messages. The request itself was also run by hand against the DJ plugin on an Aurral test lab with a personal API key. No DJ set has played on a real speaker.
 
 ## Layout
 

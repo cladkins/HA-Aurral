@@ -28,6 +28,7 @@ from .const import (
     SERVICE_BROWSE_PLAYLISTS,
     SERVICE_GET_QUEUE,
     SERVICE_PLAY_ALBUM,
+    SERVICE_PLAY_DJ,
     SERVICE_PLAY_PLAYLIST,
     SERVICE_PLAY_RADIO,
     SERVICE_PLAY_TRACK,
@@ -35,7 +36,7 @@ from .const import (
     SERVICE_QUEUE_REMOVE,
     SERVICE_SEARCH,
 )
-from . import playlists as playlist_ops, queue as queue_ops, radio as radio_ops
+from . import dj as dj_ops, playlists as playlist_ops, queue as queue_ops, radio as radio_ops
 from .playback import async_play_tracks
 from .coordinator import AurralConfigEntry, AurralData
 from .playback import album_media_id, async_play, track_media_id
@@ -85,6 +86,14 @@ PLAY_RADIO_SCHEMA = vol.Schema(
         vol.Optional("artist_name"): _TEXT,
         vol.Optional("artist_mbid"): cv.string,
         vol.Optional("limit", default=radio_ops.DEFAULT_LIMIT): vol.All(vol.Coerce(int), vol.Range(min=1, max=100)),
+        _ENQUEUE: _ENQUEUE_VALUES,
+    }
+)
+PLAY_DJ_SCHEMA = vol.Schema(
+    {
+        **_ENTRY,
+        vol.Optional("request"): vol.All(cv.string, vol.Length(max=200)),
+        vol.Optional("keep_going", default=True): cv.boolean,
         _ENQUEUE: _ENQUEUE_VALUES,
     }
 )
@@ -371,6 +380,18 @@ def async_register_services(hass: HomeAssistant) -> None:
         return {"queued": queued} if call.return_response else None
 
     hass.services.async_register(DOMAIN, SERVICE_PLAY_RADIO, play_radio, PLAY_RADIO_SCHEMA, SupportsResponse.OPTIONAL)
+
+    async def play_dj(call: ServiceCall) -> ServiceResponse:
+        _, data = _entry_data(hass, call)
+        result = await dj_ops.async_play_dj(
+            data,
+            request=call.data.get("request"),
+            enqueue=call.data["enqueue"],
+            keep_going=call.data["keep_going"],
+        )
+        return result if call.return_response else None
+
+    hass.services.async_register(DOMAIN, SERVICE_PLAY_DJ, play_dj, PLAY_DJ_SCHEMA, SupportsResponse.OPTIONAL)
 
     async def get_queue(call: ServiceCall) -> ServiceResponse:
         _, data = _entry_data(hass, call)
