@@ -95,6 +95,25 @@ const LIBRARY = [
   song(10, "Ninth Band", "New One"),
 ];
 
+// Songs for a themed request. Only some carry the theme in a name.
+const FESTIVE = [
+  song(21, "Carol Singer", "White Christmas"),
+  song(22, "Carol Singer", "Winter Walk", "A Christmas Album"),
+  song(23, "Bell Choir", "Sleigh Ride"),
+  song(24, "Bell Choir", "Silent Night"),
+  song(25, "Snow Trio", "Let It Snow"),
+  song(26, "Snow Trio", "Jingle Bells"),
+  song(27, "Carol Singer", "Summer Hit"),
+];
+const jobOf = (track) => ({
+  id: `job-${track.libraryTrackId}`,
+  status: "done",
+  trackName: track.title,
+  artistName: track.artist,
+  albumName: track.album,
+  libraryTrackId: track.libraryTrackId,
+});
+
 const aurral = { calls: [], breaks: [], nextId: 900, exclusions: [], scanFails: false };
 
 async function scanLibraryFolder() {
@@ -137,11 +156,36 @@ const aurralApi = await listen(async (request, response) => {
     if (typeof body.query === "string" && body.query.startsWith("DJ set ")) {
       return reply(response, { tracks: aurral.breaks.filter((track) => track.album === body.query) });
     }
+    // A theme word finds songs with the word in their title or album.
+    if (body.query === "christmas" || body.query === "easter") {
+      const has = (text) => text.toLowerCase().includes(body.query);
+      return reply(response, { tracks: FESTIVE.filter((track) => has(track.title) || has(track.album)) });
+    }
     // A search by name finds that artist's songs. A genre finds a slice of the Library.
+    if (body.query === "Carol Singer") return reply(response, { tracks: FESTIVE.filter((track) => track.artist === body.query) });
     if (body.query) return reply(response, { tracks: LIBRARY.filter((track) => track.artist === body.query) });
     if (body.genre) return reply(response, { tracks: body.genre === "rock" ? LIBRARY.slice(2, 9) : [] });
     return reply(response, { tracks: LIBRARY });
   }
+  if (route === "GET /api/playlists/status") {
+    assert.ok(asListener, "playlists must be read as the listener");
+    return reply(response, {
+      staticPlaylists: [
+        { id: "list-festive", name: "A Very Merry Christmas", trackCount: 5 },
+        { id: "list-easter", name: "Easter Brunch", trackCount: 1 },
+        { id: "list-other", name: "Road Trip", trackCount: 3 },
+      ],
+    });
+  }
+  if (route === "GET /api/playlists/jobs/list-festive") {
+    // One song with no file yet, one from outside the Library, and four Library songs.
+    return reply(response, [
+      { id: "job-a", status: "pending", trackName: "Not Here Yet", artistName: "Nobody" },
+      { id: "job-b", status: "done", trackName: "Stream Only", artistName: "Nobody" },
+      ...FESTIVE.slice(2, 6).map(jobOf),
+    ]);
+  }
+  if (route === "GET /api/playlists/jobs/list-easter") return reply(response, [jobOf(FESTIVE[2])]);
   if (route === "GET /api/play-events") {
     return reply(response, {
       events: [
@@ -186,8 +230,13 @@ const llmApi = await listen(async (request, response) => {
   if (llm.mode === "down") return reply(response, { error: "overloaded" }, 503);
   let content;
   if (system.includes("lookups")) {
-    content = body.messages[1].content.includes("Ninth")
+    const asked = body.messages[1].content;
+    content = asked.includes("Ninth")
       ? '{"artists": ["Ninth Band"], "genres": [], "search": ["Ninth Band"]}'
+      : asked.includes("Christmas")
+        ? '{"artists": ["Carol Singer", "First Band"], "genres": ["pop"], "search": [], "theme": ["Christmas", "xmas"]}'
+        : asked.includes("Easter")
+          ? '{"artists": ["Carol Singer"], "genres": [], "search": [], "theme": ["easter"]}'
       : 'Sure! {"artists": ["Nobody Band"], "genres": ["rock"], "search": []}';
   } else if (llm.mode === "prose") {
     content = "I would love to host this set for you!";
@@ -310,6 +359,32 @@ const breakIds = () => new Set(aurral.breaks.map((track) => track.libraryTrackId
   assert.match(speech.spoken[0].input, /^This is Aurral DJ\. Starting with/, "an LLM that is down still gets plain breaks");
   llm.mode = "good";
   console.log("ok  a request that matches nothing plays the listener's mix and says so");
+}
+
+// ---------------------------------------------------------------- a themed request
+
+{
+  aurral.calls.length = 0;
+  const { result } = await quietly(() => plugin.actions.request(input({ values: { request: "Christmas Music" } })));
+  const songs = result.playback.trackIds.filter((id) => id < 900);
+  assert.deepEqual([...songs].sort(), [21, 22, 23, 24, 25, 26], "the set is the songs named for the theme and the playlist's songs");
+  assert.ok(!songs.includes(27), "another song by a fitting artist is not on theme");
+  assert.ok(!aurral.calls.some((call) => call.route === "POST /api/library/radio"), "no radio around the artists");
+  assert.ok(!aurral.calls.some((call) => call.body.query === "Carol Singer"), "no lookup by artist name");
+  assert.ok(!aurral.calls.some((call) => call.body.genre === "pop"), "a genre off the theme is not looked up");
+  assert.ok(!aurral.calls.some((call) => call.route.endsWith("/list-other")), "only playlists named for the theme are read");
+  assert.doesNotMatch(result.message, /your mix/);
+  console.log("ok  a themed request plays only songs on the theme");
+}
+
+{
+  const { result } = await quietly(() => plugin.actions.request(input({ values: { request: "Easter songs" } })));
+  const songs = result.playback.trackIds.filter((id) => id < 900);
+  assert.ok(songs.includes(23), "the one song on theme is in the set");
+  assert.ok(!songs.includes(27), "the artist's other songs still stay out");
+  assert.ok(songs.length > 1, "the listener's mix fills the rest");
+  assert.match(result.message, /Only 1 song in the Library matched, so the rest is your mix\.$/);
+  console.log("ok  a themed request with few matches fills from the listener's mix and says so");
 }
 
 // ---------------------------------------------------------------- the listener's own mix
