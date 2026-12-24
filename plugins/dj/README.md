@@ -29,7 +29,7 @@ Both servers must be reachable from the Aurral server. Nothing is sent anywhere 
 ## Install
 
 1. In Aurral, open **Settings > Plugins**.
-2. Paste `https://github.com/cladkins/HA-Aurral` and choose **DJ**.
+2. Paste `https://github.com/cladkins/HA-Aurral/archive/refs/heads/plugins-dist.zip` and choose **DJ**.
 3. Fill in the LLM and speech server settings.
 4. Turn the plugin on, and leave every one of its capabilities on. It needs admin access for the Library scan, listener access to pick songs and start the set, and pages for the DJ page.
 5. Press **Test**. The message tells you whether both servers answered, and whether the model and voice exist.
