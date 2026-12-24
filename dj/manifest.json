@@ -1,0 +1,155 @@
+{
+  "id": "dj",
+  "name": "DJ",
+  "version": "0.3.0",
+  "api": 2,
+  "requires": ["pages", "homePages", "userAccess", "actionResults", "actionForms", "personalSettings"],
+  "description": "A spoken host for your Library. Picks a set of songs from your plays or from what you ask for, and plays a short voice break ahead of every few songs.",
+  "repository": "https://github.com/cladkins/HA-Aurral",
+  "uses": [
+    "Your plays, your playlists and your Library",
+    "Your LLM server, to write the breaks",
+    "Your speech server, to read them aloud",
+    "The Library folder, for the break audio"
+  ],
+  "settings": [
+    {
+      "key": "llmUrl",
+      "label": "LLM address",
+      "type": "text",
+      "required": true,
+      "placeholder": "http://192.168.1.10:11434/v1",
+      "help": "An OpenAI-compatible address that ends in /v1. Ollama works: add /v1 to its address."
+    },
+    {
+      "key": "llmModel",
+      "label": "LLM model",
+      "type": "text",
+      "required": true,
+      "placeholder": "llama3.2",
+      "help": "The model name as your LLM server lists it."
+    },
+    {
+      "key": "llmKey",
+      "label": "LLM key",
+      "type": "password",
+      "required": false,
+      "help": "Leave blank for a local server that needs no key."
+    },
+    {
+      "key": "speechUrl",
+      "label": "Speech server address",
+      "type": "text",
+      "required": true,
+      "placeholder": "http://192.168.1.10:8880/v1",
+      "help": "An OpenAI-compatible speech address that ends in /v1. Kokoro-FastAPI works."
+    },
+    {
+      "key": "speechModel",
+      "label": "Speech model",
+      "type": "text",
+      "required": false,
+      "placeholder": "kokoro",
+      "help": "Leave blank for kokoro."
+    },
+    {
+      "key": "speechVoice",
+      "label": "Voice",
+      "type": "text",
+      "required": false,
+      "placeholder": "af_bella",
+      "help": "A voice your speech server has. Leave blank for af_bella."
+    },
+    {
+      "key": "speechVolume",
+      "label": "Voice volume",
+      "type": "number",
+      "required": false,
+      "placeholder": "100",
+      "help": "A percent, from 50 to 400. Try 200 if the DJ is quieter than the music. Works with Kokoro-FastAPI. Leave empty for the server's own level."
+    },
+    {
+      "key": "speechKey",
+      "label": "Speech server key",
+      "type": "password",
+      "required": false,
+      "help": "Leave blank for a local server that needs no key."
+    },
+    {
+      "key": "djName",
+      "label": "DJ name",
+      "type": "text",
+      "required": false,
+      "placeholder": "Aurral DJ",
+      "help": "The name the DJ uses on air. Breaks show under this artist in the Library."
+    },
+    {
+      "key": "style",
+      "label": "How the DJ talks",
+      "type": "text",
+      "required": false,
+      "placeholder": "Warm, brief, a little dry",
+      "help": "A few words on tone. Leave blank for a friendly, brief host."
+    },
+    {
+      "key": "setSongs",
+      "label": "Songs per set",
+      "type": "number",
+      "required": false,
+      "placeholder": "24",
+      "help": "From 4 to 60. Leave empty for 24."
+    },
+    {
+      "key": "breakEvery",
+      "label": "Songs between breaks",
+      "type": "number",
+      "required": false,
+      "placeholder": "4",
+      "help": "From 2 to 8. Leave empty for 4."
+    },
+    {
+      "key": "keepHours",
+      "label": "Hours to keep old breaks",
+      "type": "number",
+      "required": false,
+      "placeholder": "24",
+      "help": "A daily run deletes the break audio of sets older than this. From 1 to 168. Leave empty for 24."
+    }
+  ],
+  "personalSettings": [
+    {
+      "key": "callMe",
+      "label": "What the DJ calls you",
+      "type": "text",
+      "required": false,
+      "help": "Leave blank and the DJ greets no one by name."
+    }
+  ],
+  "test": true,
+  "actions": [
+    { "id": "start", "label": "Start my mix", "target": "page" },
+    {
+      "id": "request",
+      "label": "Start DJ",
+      "target": "page",
+      "fields": [
+        {
+          "key": "request",
+          "label": "What do you want to hear?",
+          "type": "text",
+          "required": false,
+          "placeholder": "90s rock, something mellow, more Bonobo",
+          "maxLength": 200
+        }
+      ]
+    }
+  ],
+  "events": [],
+  "downloadSource": null,
+  "importList": null,
+  "radio": false,
+  "pages": { "home": { "title": "DJ", "page": "home", "description": "A spoken host for your Library." } },
+  "schedule": "24h",
+  "apiAccess": true,
+  "userAccess": true
+}
