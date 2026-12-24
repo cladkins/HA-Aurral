@@ -18,7 +18,7 @@ Add-ons that connect [Aurral](https://github.com/lklynet/aurral), a self-hosted 
 
 ## Install the Aurral plugin
 
-In Aurral, open **Settings > Plugins**, paste `https://github.com/cladkins/HA-Aurral`, and choose **Save plays**. The plugin's [README](plugins/save-plays/README.md) covers settings and what to know before you turn it on.
+In Aurral, open **Settings > Plugins**, paste `https://github.com/cladkins/HA-Aurral/archive/refs/heads/plugins-dist.zip`, and choose **Save plays**. The plugin's [README](plugins/save-plays/README.md) covers settings and what to know before you turn it on.
 
 **DJ** installs the same way on Aurral 3.5.0 or newer. On Aurral 3.4.1 it is listed as not loadable, and Save plays is unaffected. Its [README](plugins/dj/README.md) covers what it needs.
 
@@ -328,9 +328,15 @@ Every pull request runs these tests, hassfest, HACS validation, and a CodeQL sec
 
 ### Releases
 
-Aurral installs plugins from this repository's latest release. Publishing a release starts a workflow that attaches `aurral-plugins.zip`, a zip of the folders under `plugins/` and nothing else. Aurral downloads that zip, so its install list shows only the plugins. Without the zip, Aurral downloads the whole repository and also lists the Home Assistant integration as a plugin it cannot load.
+The plugins and the Home Assistant integration ship apart.
 
-The zip is attached about a minute after a release is published. HACS does not use it. To build it yourself:
+**Home Assistant.** HACS reads this repository's releases. Publish a release to ship the integration and the card.
+
+**Aurral plugins.** Aurral installs from the `plugins-dist` branch, through the link `https://github.com/cladkins/HA-Aurral/archive/refs/heads/plugins-dist.zip`. The branch holds the folders under `plugins/` and nothing else. To ship the plugins on main, open **Actions > Publish plugins** and press **Run workflow**. The workflow tests the plugins and moves the branch. It makes no release and no tag, so HACS sees nothing. Aurral checks the link for updates and compares each plugin's own version, so raise `version` in a plugin's `manifest.json` with every change.
+
+**Older installs.** An Aurral server that installed from `https://github.com/cladkins/HA-Aurral` keeps reading the latest release. Each release still gets `aurral-plugins.zip` attached, about a minute after it is published, so those servers keep working. They get plugin changes only with a release. Install once from the link above to move a server to the branch.
+
+To build the release zip yourself:
 
 ```sh
 .github/scripts/package-plugins.sh dist/aurral-plugins.zip
