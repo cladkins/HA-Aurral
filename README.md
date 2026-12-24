@@ -18,6 +18,15 @@ Add-ons that connect [Aurral](https://github.com/lklynet/aurral), a self-hosted 
 
 ## Install the Aurral plugin
 
+This repository has two install links. Use the one for what you are installing.
+
+| Installing | Where | Link |
+| --- | --- | --- |
+| Aurral plugins: Save plays, DJ | Aurral, **Settings > Plugins** | `https://github.com/cladkins/HA-Aurral/archive/refs/heads/plugins-dist.zip` |
+| Home Assistant integration and card | HACS, custom repository | `https://github.com/cladkins/HA-Aurral` |
+
+Do not paste the repository link into Aurral. It still installs the plugins, but they then update only when a Home Assistant release is published. If you installed that way, install once more from the plugins link to move over. Your plugin settings stay.
+
 In Aurral, open **Settings > Plugins**, paste `https://github.com/cladkins/HA-Aurral/archive/refs/heads/plugins-dist.zip`, and choose **Save plays**. The plugin's [README](plugins/save-plays/README.md) covers settings and what to know before you turn it on.
 
 **DJ** installs the same way on Aurral 3.5.0 or newer. On Aurral 3.4.1 it is listed as not loadable, and Save plays is unaffected. Its [README](plugins/dj/README.md) covers what it needs.
@@ -266,7 +275,7 @@ Browsers and wall tablet apps keep copies of dashboard files. After an update, t
 - **Songs outside the library cannot be played in full.** Aurral only offers a 30 second preview for them. Add the song, wait for the download, then play it.
 - **Home Assistant appears as a device** named "Home Assistant" in Aurral's device list, and as a signed-in session under **Devices**. The session is signed out when the integration unloads.
 - **An unknown Aurral API version stops setup** with a clear message. Only version 2 has been tested.
-- **Aurral's plugin installer may list `custom_components/aurral` as a folder it cannot load** when you install Save plays from this repository. That is expected. It is not a plugin.
+- **Aurral's plugin installer may list `custom_components/aurral` as a folder it cannot load** when you install from the repository link and the latest release has no plugins zip yet. It is not a plugin. The plugins link never lists it.
 
 ### Tested live and tested only in unit tests
 
