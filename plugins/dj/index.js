@@ -325,6 +325,9 @@ function id3Tag({ title, artist, album, track, of }) {
 
 async function speak(settings, text, timeoutMs) {
   const base = serverUrl(settings.speechUrl, "speech server");
+  // Kokoro-FastAPI's own field, not part of the OpenAI API. Sent only when the
+  // setting is filled in, because another server may refuse a field it does not know.
+  const volume = wholeNumber(settings.speechVolume, null, 50, 400);
   const response = await send(`${base}/audio/speech`, {
     method: "POST",
     headers: bearer(settings.speechKey),
@@ -333,6 +336,7 @@ async function speak(settings, text, timeoutMs) {
       voice: clean(settings.speechVoice) || DEFAULT_VOICE,
       input: text,
       response_format: "mp3",
+      ...(volume === null ? {} : { volume_multiplier: volume / 100 }),
     },
     timeoutMs,
     what: "The speech server",
