@@ -9,7 +9,7 @@ An [Aurral](https://github.com/lklynet/aurral) plugin that hosts your Library li
 ## What it does
 
 1. A listener opens the **DJ** page in their Library and presses **Start my mix**, or types a request such as `90s rock` and presses **Start DJ**.
-2. The plugin picks the songs. With no request, it starts from the songs that listener plays most and adds Aurral's radio built from them. With a request, an LLM turns the words into artists, genres, and search phrases, and Aurral looks those up in the Library.
+2. The plugin picks the songs. With no request, it starts from the songs that listener plays most and adds Aurral's radio built from them. With a request, an LLM turns the words into artists, genres, and search phrases, and Aurral looks those up in the Library. A request for a holiday, season or occasion, such as Christmas music, works differently: the set takes only songs that carry the theme word in their title, album or genre, plus Library songs from your playlists named for it.
 3. An LLM writes one short break for each group of songs.
 4. A speech server reads each break into an MP3.
 5. The plugin files the MP3s in the Library folder, has Aurral scan them in, and starts the set in the listener's player: break, songs, break, songs.
@@ -66,7 +66,7 @@ Each listener also has one setting of their own under **Settings > My plugins**:
 - **It acts as an admin and as the listener.** The admin key is used for the Library scan only. Everything else runs as the listener who pressed the button: reading their plays, picking songs, and setting their taste exclusions.
 - **Song titles go to your LLM, and break text goes to your speech server.** So does the listener's request and the name they chose. Use servers you trust.
 - **Voice volume needs a server that supports it.** The plugin sends it as `volume_multiplier`, a Kokoro-FastAPI field. Another speech server may ignore it or refuse the request, and then the set plays without breaks. Leave it empty there. A high value can distort the voice. A change applies to new sets only.
-- **Requests are loose.** The LLM suggests artists and genres, and Aurral matches them against what the Library has. A request the Library cannot match plays the listener's own mix, and the message says so.
+- **Requests are loose.** The LLM suggests artists and genres, and Aurral matches them against what the Library has. A request the Library cannot match plays the listener's own mix, and the message says so. A themed request with fewer than 6 matches plays those first and fills the rest from the listener's mix.
 - **Home Assistant speakers.** The set starts in the Aurral player of the listener who pressed the button. To start a set on a Home Assistant speaker, use the Home Assistant integration in this repository: its `aurral.play_dj` action, or the DJ button on its dashboard card.
 
 ## Where to watch it work

@@ -51,6 +51,9 @@ const HISTORY_TOP = 60;
 const RADIO_SEEDS = 5;
 // A request that matches at least this many songs gets a set of only those.
 const ENOUGH_MATCHES = 6;
+// A themed request also reads this many of the listener's playlists named for the theme.
+const THEME_PLAYLISTS = 3;
+const PLAYLIST_TRACKS = 500;
 const STATE_FILE = "state.json";
 
 // Only folders named like this, one level under the DJ's artist folder, are ever deleted.
@@ -184,7 +187,16 @@ const shortStrings = (list, most, longest) =>
     .filter(Boolean)
     .slice(0, most);
 
-const NO_PLAN = { artists: [], genres: [], search: [] };
+const NO_PLAN = { artists: [], genres: [], search: [], theme: [] };
+
+// One plain lowercase word of a theme, such as "christmas".
+const themeWords = (list) => [
+  ...new Set(
+    shortStrings(list, 3, 30)
+      .map((word) => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""))
+      .filter((word) => word.length >= 3),
+  ),
+];
 
 // Turns "90s rock" into artists, genres and search words Aurral can look up.
 async function planRequest(settings, request, timeoutMs) {
@@ -195,11 +207,15 @@ async function planRequest(settings, request, timeoutMs) {
         role: "system",
         content:
           "You turn a listener's music request into lookups for their personal music library. " +
-          'Reply with JSON only, in this shape: {"artists": [], "genres": [], "search": []}. ' +
+          'Reply with JSON only, in this shape: {"artists": [], "genres": [], "search": [], "theme": []}. ' +
           "artists: up to 8 well-known artists that fit the request. " +
           "genres: up to 3 plain genre names, lowercase. " +
           "search: up to 3 short phrases to match against song, album or artist names, " +
-          "only when the request names something specific. Use empty lists when unsure.",
+          "only when the request names something specific. " +
+          "theme: only when the request is for songs about a holiday, season or occasion, " +
+          "such as Christmas or Halloween: up to 3 single lowercase words that the names of fitting songs, " +
+          'albums or playlists contain, such as "christmas", "xmas", "holiday". ' +
+          "Leave theme empty for artists, genres, decades and moods. Use empty lists when unsure.",
       },
       { role: "user", content: request },
     ],
@@ -211,6 +227,7 @@ async function planRequest(settings, request, timeoutMs) {
     artists: shortStrings(plan.artists, 8, 80),
     genres: shortStrings(plan.genres, 3, 40),
     search: shortStrings(plan.search, 3, 80),
+    theme: themeWords(plan.theme),
   };
 }
 
@@ -435,13 +452,56 @@ async function pickSongs({ userApi, request, plan, count, dj, left }) {
     }
   };
   const queue = (body) => ask("/library/tracks/queue", { shuffle: true, ...body });
+  const read = async (path) => {
+    if (left() < LOOKUP_RESERVE_MS) return null;
+    try {
+      return await callAurral(userApi, path, { timeoutMs: LOOKUP_TIMEOUT_MS });
+    } catch (error) {
+      console.warn(`Skipped one lookup: ${error.message}`);
+      return null;
+    }
+  };
+
+  // A themed request, such as Christmas music, takes only songs that carry the
+  // theme: in their own name, their album's, their genre's, or the name of one
+  // of the listener's playlists. Other songs by the same artists do not fit.
+  if (request && plan.theme.length) {
+    const onTheme = (text) => plan.theme.some((word) => clean(text).toLowerCase().includes(word));
+    const themed = [];
+    for (const word of plan.theme) {
+      add(themed, await queue({ query: word, limit: 100 }));
+      add(themed, await queue({ genre: word, limit: 100 }));
+    }
+    for (const genre of plan.genres.filter(onTheme)) add(themed, await queue({ genre, limit: 100 }));
+    const lists = (await read("/playlists/status"))?.staticPlaylists;
+    const named = (Array.isArray(lists) ? lists : [])
+      .filter((list) => /^[\w-]{1,100}$/.test(clean(list?.id)) && onTheme(list?.name))
+      .slice(0, THEME_PLAYLISTS);
+    for (const list of named) {
+      const items = await read(`/playlists/jobs/${list.id}`);
+      add(
+        themed,
+        (Array.isArray(items) ? items : []).slice(0, PLAYLIST_TRACKS).map((item) => ({
+          libraryTrackId: item?.libraryTrackId,
+          title: item?.trackName ?? item?.title,
+          artist: item?.artistName,
+          album: item?.albumName,
+        })),
+      );
+    }
+    if (seen.size >= ENOUGH_MATCHES) {
+      return { songs: spreadArtists(shuffled(themed).slice(0, count)), matched: seen.size };
+    }
+    // Too few for a set: play what fits first, then the listener's own mix.
+    plan = { ...NO_PLAN, held: themed };
+  }
 
   // What was asked for, closest first: matches by name, then radio around the
   // planned artists, then whole genres.
-  const exact = [];
+  const exact = [...(plan.held ?? [])];
   const around = [];
   const broad = [];
-  if (request) {
+  if (request && !plan.held) {
     for (const query of [...plan.search, ...plan.artists.slice(0, 3)]) add(exact, await queue({ query, limit: 20 }));
     if (plan.artists.length) {
       add(around, await ask("/library/radio", { artists: plan.artists.map((name) => ({ name })), limit: 100 }));
@@ -692,6 +752,9 @@ async function buildSet(input, askedFor) {
   parts.push(breakIds.length ? `${breakIds.length} breaks` : "no breaks");
   let message = `${parts.join(", ")}.`;
   if (request && !matched) message += " Nothing in the Library matched, so this is your mix.";
+  else if (request && matched < ENOUGH_MATCHES && songs.length > matched) {
+    message += ` Only ${matched} ${matched === 1 ? "song" : "songs"} in the Library matched, so the rest is your mix.`;
+  }
   if (trouble && !breakIds.length) message += ` ${trouble}`;
   return { message: message.slice(0, 500), playback: { mode: "play", trackIds: trackIds.slice(0, 200), label: dj } };
 }

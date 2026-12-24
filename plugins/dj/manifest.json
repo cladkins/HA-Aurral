@@ -1,13 +1,13 @@
 {
   "id": "dj",
   "name": "DJ",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "api": 2,
   "requires": ["pages", "homePages", "userAccess", "actionResults", "actionForms", "personalSettings"],
   "description": "A spoken host for your Library. Picks a set of songs from your plays or from what you ask for, and plays a short voice break ahead of every few songs.",
   "repository": "https://github.com/cladkins/HA-Aurral",
   "uses": [
-    "Your plays and your Library",
+    "Your plays, your playlists and your Library",
     "Your LLM server, to write the breaks",
     "Your speech server, to read them aloud",
     "The Library folder, for the break audio"
