@@ -17,7 +17,7 @@ Built and tested against Aurral 3.4.1, plugin API 1. Aurral's plugin API is in b
 ## Install
 
 1. In Aurral, open **Settings > Plugins**.
-2. Paste `https://github.com/cladkins/HA-Aurral/archive/refs/heads/plugins-dist.zip` and choose **Save plays**.
+2. Paste `https://github.com/cladkins/HA-Aurral/archive/refs/heads/plugins-dist.zip` and choose **Save plays**. Use this link, not the repository's own address: it gets plugin updates as soon as they are published.
 3. Turn the plugin on, and leave its **Admin access** capability on. The plugin needs Aurral's API to request tracks.
 4. Press **Test**. The message shows where songs are saved and what each job is doing.
 
