@@ -94,6 +94,8 @@ class AurralData:
     job_access: dict[str, bool] = field(default_factory=dict)
     player: PlayerConnection | None = None
     store: Store[dict[str, Any]] | None = None
+    # The ticket of the newest play request. See playback.claim_playback.
+    play_ticket: int = 0
 
     async def async_save_choices(self) -> None:
         """Remember the playback device, shuffle, and repeat across restarts."""

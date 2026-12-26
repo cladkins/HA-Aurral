@@ -225,7 +225,7 @@ data:
 ```
 
 - Leave `request` out for a mix built from the Aurral account's own plays. With one account for the whole house, that is the house's plays.
-- Building a set takes from a few seconds to two minutes, and the action waits for it. In a voice script, start it from a script called with `script.turn_on`, which does not wait.
+- Building a set takes from a few seconds to two minutes, and the action waits for it. Music you start while a set is being built stays: the newest request wins, and the late set is dropped. Asking the DJ twice plays the newer set only. In a voice script, start it from a script called with `script.turn_on`, which does not wait.
 - On a Home Assistant speaker the DJ keeps going: with three or fewer tracks left, the integration asks the plugin for the next set. Set `keep_going: false` to stop after one set. On an Aurral player it is one set.
 - Each new set costs one LLM call and a few speech calls on your own servers. Sets are asked for only while music plays.
 - The breaks are tracks in the queue. Skip one like any song.

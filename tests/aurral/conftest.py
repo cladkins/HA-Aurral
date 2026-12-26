@@ -106,6 +106,8 @@ class FakeAurral:
         self.dj_requests: list[tuple[str, Any]] = []
         self.dj_mode = "ok"
         self.dj_sets = 0
+        # A set takes time to build. A test sets this to hold the answer back until it is released.
+        self.dj_gate: asyncio.Event | None = None
         self.play_events: list[tuple[str, dict[str, Any]]] = []
         self.app = web.Application(middlewares=[self._record])
         add = self.app.router.add_route
@@ -178,6 +180,8 @@ class FakeAurral:
             return web.json_response({"error": "Only admins can run this action"}, status=403)
         self.dj_sets += 1
         number = self.dj_sets
+        if self.dj_gate is not None:
+            await self.dj_gate.wait()
         album_id = 300 + number
 
         def spoken(index: int) -> dict[str, Any]:

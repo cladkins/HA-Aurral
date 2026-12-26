@@ -93,6 +93,18 @@ def _connect_track(track: QueueTrack) -> dict[str, Any] | None:
     return {**base, "id": track.job_id, "src": track.stream_path}
 
 
+def claim_playback(data: AurralData) -> int:
+    """Take the ticket of the newest play request.
+
+    Most requests have their music ready at once. The DJ needs up to two minutes
+    to build a set. It takes its ticket when it is asked, and checks it when the
+    set is ready. A newer request has a newer ticket, so the old set is dropped
+    and never replaces what the listener started in the meantime.
+    """
+    data.play_ticket += 1
+    return data.play_ticket
+
+
 async def async_play_tracks(
     data: AurralData,
     tracks: list[QueueTrack],
@@ -108,6 +120,7 @@ async def async_play_tracks(
     """
     if not tracks:
         raise HomeAssistantError(translation_domain=DOMAIN, translation_key="nothing_playable")
+    claim_playback(data)
     if data.speakers.target is not None:
         if shuffle:
             tracks = random.sample(tracks, len(tracks))
