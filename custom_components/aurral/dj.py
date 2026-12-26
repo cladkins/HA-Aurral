@@ -9,11 +9,13 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from .api import AurralApiError, AurralError, AurralPermissionError, InvalidInput
 from .const import DOMAIN
 from .coordinator import AurralData
-from .playback import async_play_tracks
+from .playback import async_play_tracks, claim_playback
 from .speakers import QueueTrack
 
 # The DJ plugin files each set's breaks under an album with this start.
 BREAK_ALBUM_PREFIX = "DJ set "
+# The answer for a set that was ready only after the listener started something else.
+SUPERSEDED_MESSAGE = "Other music was started while the DJ built this set, so the set was dropped."
 
 
 def _set_tracks(body: dict[str, Any]) -> list[QueueTrack]:
@@ -41,6 +43,7 @@ async def async_play_dj(
     Building a set can take from a few seconds to two minutes: the plugin has an
     LLM write the breaks, a speech server read them, and Aurral scan them in.
     """
+    ticket = claim_playback(data)
     try:
         body = await data.client.dj_set(request)
     except InvalidInput as err:
@@ -58,6 +61,11 @@ async def async_play_dj(
         raise HomeAssistantError(translation_domain=DOMAIN, translation_key="request_failed") from err
     except AurralError as err:
         raise HomeAssistantError(translation_domain=DOMAIN, translation_key="request_failed") from err
+
+    if data.play_ticket != ticket:
+        # The listener started other music, or asked the DJ again, while this set was built.
+        # The newer request wins. This set would replace it up to two minutes late.
+        return {"queued": 0, "breaks": 0, "message": SUPERSEDED_MESSAGE}
 
     tracks = _set_tracks(body)
     if not any(not _is_break(track) for track in tracks):

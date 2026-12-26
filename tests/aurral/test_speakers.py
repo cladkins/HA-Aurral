@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from typing import Any
 
@@ -616,6 +617,62 @@ async def test_dj_errors(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> N
         await _dj(hass)
     assert err.value.translation_placeholders == {"message": "DJ: Found no songs to play. Add music to the Library first."}
     assert not speaker.urls
+
+
+async def test_dj_set_that_is_ready_late_does_not_replace_newer_music(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    """A set takes up to two minutes to build. What the listener starts meanwhile stays."""
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    aurral.dj_gate = asyncio.Event()
+    slow = hass.async_create_task(_dj(hass))
+    await wait_for(lambda: len(aurral.dj_requests) == 1)
+
+    # The listener starts a radio station while the DJ is still building.
+    await _radio(hass, library_album_id=57, library_track_id=119)
+    radio = [t.track_id for t in session.queue]
+    station, played = session.station, len(speaker.urls)
+    assert radio[0] == 119 and "/57/119?" in speaker.urls[-1]
+
+    aurral.dj_gate.set()
+    answer = await slow
+    await hass.async_block_till_done()
+    assert answer["queued"] == 0 and answer["breaks"] == 0 and "dropped" in answer["message"]
+    assert [t.track_id for t in session.queue] == radio, "the radio queue is untouched"
+    assert session.station is station, "the radio keeps topping itself up"
+    assert len(speaker.urls) == played, "the speaker was sent nothing new"
+    assert hass.states.get(PLAYER).attributes["media_title"] == "Dandelion"
+
+    # With nothing else started, the next set plays as before.
+    aurral.dj_gate = None
+    assert (await _dj(hass))["queued"] == 6
+    assert hass.states.get(PLAYER).attributes["media_title"] == "DJ break 1"
+
+
+async def test_dj_asked_twice_plays_the_newer_set_only(hass: HomeAssistant, aurral: FakeAurral, rig: Any) -> None:
+    entry, speaker = rig
+    session = _session(entry)
+    await _call(hass, "select_source", source="Kitchen")
+    aurral.dj_gate = asyncio.Event()
+    first = hass.async_create_task(_dj(hass, request="90s rock"))
+    await wait_for(lambda: len(aurral.dj_requests) == 1)
+    second = hass.async_create_task(_dj(hass, request="reggae"))
+    await wait_for(lambda: len(aurral.dj_requests) == 2)
+    aurral.dj_gate.set()
+    answers = [await first, await second]
+    await hass.async_block_till_done()
+    assert [a["queued"] for a in answers] == [0, 6], "the older request gives way"
+    assert len(session.queue) == 6 and hass.states.get(PLAYER).attributes["media_title"] == "DJ break 1"
+
+    # A failed request leaves the music alone, and so does a set that is ready after it.
+    aurral.dj_gate = asyncio.Event()
+    late = hass.async_create_task(_dj(hass))
+    await wait_for(lambda: len(aurral.dj_requests) == 3)
+    await hass.services.async_call(DOMAIN, "play_album", {"library_album_id": 57}, blocking=True)
+    album = [t.track_id for t in session.queue]
+    aurral.dj_gate.set()
+    assert (await late)["queued"] == 0
+    assert [t.track_id for t in session.queue] == album
 
 
 @pytest.mark.live
